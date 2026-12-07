@@ -1,0 +1,16 @@
+# build products
+*.o
+*.mod
+*.smod
+simulate
+
+# simulation output
+SimulationLog.*
+cls_data.*
+dump.*.xyz
+config_final.*.json
+config_trace
+sim.log
+run.out
+
+.DS_Store

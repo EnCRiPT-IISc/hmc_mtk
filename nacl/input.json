@@ -1,0 +1,10 @@
+{
+"system"            : "nacl",
+"sim_type"          : "sequential",
+"simulations"       : [{"bias type": "harmonic", "kn": 0.01, "n0": 40, "km": 0.05, "m0": 10, "ks": 0.0, "s0": 35}],
+"temperature"       : 298.0,
+"number of moves"   : 1000,
+"display frequency" : 100,
+"dump frequency"    : 100,
+"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 5}]
+}

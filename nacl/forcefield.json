@@ -1,0 +1,19 @@
+{
+"Atom type"       : [{"Name" : "Na", "Mass" : 22.99,  "Charge" :   1.0},
+                     {"Name" : "Cl", "Mass" : 35.453, "Charge" :  -1.0},
+                     {"Name" : "O",  "Mass" : 15.990, "Charge" :  -0.8476},
+                     {"Name" : "H",  "Mass" :  1.008, "Charge" :   0.4238}],
+"Pair potential"  : [{"Pair": ["Na", "Na"], "pair_style": "lj",   "sigma": 2.1595,  "epsilon": 0.352644},
+                     {"Pair": ["Cl", "Cl"], "pair_style": "lj",   "sigma": 4.8305,  "epsilon": 0.012785},
+                     {"Pair": ["O", "O"],   "pair_style": "lj",   "sigma": 3.1660,  "epsilon": 0.155402},
+                     {"Pair": ["H", "H"],   "pair_style": "coul"},
+                     {"Pair": ["Na", "Cl"], "pair_style": "lj",   "sigma": 3.4950,  "epsilon": 0.067148},
+                     {"Pair": ["Na", "O"],  "pair_style": "lj",   "sigma": 2.66305, "epsilon": 0.234097},
+                     {"Pair": ["Na", "H"],  "pair_style": "coul"},
+                     {"Pair": ["Cl", "O"],  "pair_style": "lj",   "sigma": 3.99855, "epsilon": 0.044574},
+                     {"Pair": ["Cl", "H"],  "pair_style": "coul"},
+                     {"Pair": ["O", "H"],   "pair_style": "coul"}],
+"Cutoff distance" : 9.0,
+"Rigid water"     : [{"Name" : "SPC/E", "r_OH" : 1.0, "theta_HOH" : 109.47}]
+}
+
