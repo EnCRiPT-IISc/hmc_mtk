@@ -17,3 +17,6 @@ run.out
 
 # editor
 hmc.code-workspace
+
+# machine-specific build settings
+Makefile.local
