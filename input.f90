@@ -35,6 +35,61 @@ contains
     call json%destroy()
   end subroutine ReadMPIConfig
 
+  !** Gives the name of the md input file for simulation SimNo.
+  !** If simulation SimNo has a "config file" in input_file, the md engine has to start
+  !** from that configuration: a copy of md_file with its "Config file" replaced is
+  !** written to md.<SimNo>.json, and that name is returned in md_input. Otherwise
+  !** md_input is md_file itself.
+  !** Call on all ranks; the file is written only where write_file is true (one rank).
+  !** The other ranks must not read it before it is written (MPI_Barrier in the caller).
+  subroutine SetMDInput(input_file, SimNo, md_file, write_file, md_input)
+    character(len=*), intent(in) :: input_file, md_file
+    integer,          intent(in) :: SimNo
+    logical,          intent(in) :: write_file
+    character(len=*), intent(out) :: md_input
+
+    type(json_file) :: json
+    type(json_core) :: jCore
+    type(json_value), pointer :: p0, p1, p2
+    character(len=:), allocatable :: config_file
+    logical :: is_found, lexist
+
+    !** configuration file of this simulation, if any
+    call json%initialize(case_sensitive_keys=.false.)
+    call json%load_file(trim(input_file))
+    call json%get_core(jCore)
+    call json%get(p0)
+    call jCore%get(p0, "simulations", p1)
+    call jCore%get_child(p1, SimNo, p2)
+    call jCore%get(p2, "config file", config_file, is_found)
+    call json%destroy()
+
+    if(.not. is_found)then
+      md_input=md_file
+      return
+    end if
+
+    write(md_input,'(a,i0,a)')'md.',SimNo,'.json'
+    if(.not. write_file)return
+
+    inquire(file=config_file, exist=lexist)
+    if(.not. lexist)then
+      write(0,'(a,i0,3a)')' Error: config file of simulation ',SimNo,' not found: "',config_file,'"'
+      error stop
+    end if
+
+    !** copy of the md input file with the new configuration file
+    call json%initialize(case_sensitive_keys=.false.)
+    call json%load_file(trim(md_file))
+    call json%update("Config file", config_file, is_found)
+    if(.not. is_found)then
+      write(0,'(3a)')' Error: "Config file" not found in ',trim(md_file)
+      error stop
+    end if
+    call json%print(trim(md_input))
+    call json%destroy()
+  end subroutine SetMDInput
+
   subroutine ReadInput(input_file, SimNo, system)
     character(len=*), intent(in) :: input_file
     integer,          intent(in) :: SimNo

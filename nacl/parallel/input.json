@@ -1,0 +1,12 @@
+{
+"system"            : "nacl",
+"sim_type"          : "parallel",
+"simulations"       : [{"config file": "config.1.json", "kn": 0.01, "n0": 40, "km": 0.05, "m0": 10, "ks": 0.0, "s0": 35},
+                       {"config file": "config.2.json", "kn": 0.01, "n0": 40, "km": 0.05, "m0": 15, "ks": 0.0, "s0": 35}],
+"temperature"       : 298.0,
+"number of moves"   : 5000,
+"display frequency" : 100,
+"dump frequency"    : 100,
+"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 5},
+                       {"name": "replica exchange", "frequency": 10}]
+}
