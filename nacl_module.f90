@@ -358,9 +358,9 @@ contains
     end if
 
     x(1:3,1:size(system%xdata)/3)=>system%xdata
-    write(dump_unit,*)system%n_atoms
+    write(dump_unit,*)system%natoms
     write(dump_unit,*)
-    do atm=1,system%n_atoms
+    do atm=1,system%natoms
       atype=system%AtomType(atm)
       select case(atype)
       case (1)

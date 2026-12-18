@@ -14,7 +14,7 @@ module system_module
     integer :: n_move_types
 
     !** md engine variables
-    integer :: n_atoms
+    integer :: natoms
     real(pr), dimension(:), allocatable :: xdata
     integer, dimension(:), allocatable :: AtomType
 
@@ -106,7 +106,7 @@ contains
 
     !** Number of atoms
     n=mtk%natoms()
-    system%n_atoms=n
+    system%natoms=n
 
     !** Atom Types, stored by atom ID (the index of the positions)
     allocate(ids(n),types(n))

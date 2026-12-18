@@ -54,7 +54,7 @@ contains
 
     !** Step 1: Increment counter and determine simulation identity
     self%n_moves = self%n_moves + 1
-    natoms  = system%n_atoms
+    natoms  = system%natoms
     natoms3 = 3 * natoms
 
     !** MPI type of real(pr): pr is the precision of the md engine
