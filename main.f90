@@ -13,6 +13,10 @@ program main
   integer :: color,key
   character(len=20) :: sim_type
   character(len=:), allocatable :: md_prefix, md_input
+  !** name of the hmc input file: the first argument of the command line
+  character(len=:), allocatable :: input_file
+  integer :: arg_length, arg_status
+  logical :: lexist
   !** the simulation; it holds the md engine, of which only one can exist in a process
   type(hmc), target :: sim
 
@@ -20,7 +24,27 @@ program main
   call MPI_Comm_rank (MPI_COMM_WORLD, rank, ierror)
   call MPI_Comm_size (MPI_COMM_WORLD, nprocs, ierror)
 
-  call ReadMPIConfig('input.json', sim_type, NumberOfSimulations, md_prefix)
+  !** the name of the hmc input file must be given on the command line, e.g.
+  !**   mpirun -np 4 ./simulate input.json
+  call get_command_argument(1, length=arg_length, status=arg_status)
+  if(arg_status /= 0 .or. arg_length == 0)then
+    if(rank == 0)then
+      write(0,'(a)')' Error: the name of the input file must be given on the command line'
+      write(0,'(a)')' Usage: simulate <input file>      e.g.  mpirun -np 4 ./simulate input.json'
+    end if
+    call MPI_Finalize(ierror)
+    stop
+  end if
+  allocate(character(len=arg_length) :: input_file)
+  call get_command_argument(1, input_file)
+  inquire(file=input_file, exist=lexist)
+  if(.not. lexist)then
+    if(rank == 0)write(0,'(3a)')' Error: input file not found: "',input_file,'"'
+    call MPI_Finalize(ierror)
+    stop
+  end if
+
+  call ReadMPIConfig(input_file, sim_type, NumberOfSimulations, md_prefix)
 
   select case(trim(sim_type))
   case ('parallel')
@@ -40,7 +64,7 @@ program main
     md_input=MDInputName(md_prefix,SimNo)
     call sim%mtk%init(md_input,communicator)
     !** after mtk%init: the input names atom types of the md engine
-    call sim%init('input.json',communicator,MyRank,SimNo)
+    call sim%init(input_file,communicator,MyRank,SimNo)
     call sim%execute
     call sim%finalize(FinalConfigName(sim_type,md_input,SimNo))
   case ('sequential')
@@ -50,7 +74,7 @@ program main
     md_input=MDInputName(md_prefix,1)
     call sim%mtk%init(md_input,MPI_COMM_WORLD)
     do SimNo=1,NumberOfSimulations
-      call sim%init('input.json',MPI_COMM_WORLD,rank,SimNo)
+      call sim%init(input_file,MPI_COMM_WORLD,rank,SimNo)
       call sim%execute
       call sim%finalize(FinalConfigName(sim_type,md_input,SimNo))
     end do
