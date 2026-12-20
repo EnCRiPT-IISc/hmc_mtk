@@ -10,5 +10,5 @@
 "number of moves"   : 5000,
 "display frequency" : 100,
 "dump frequency"    : 100,
-"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 5}]
+"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 100}]
 }
