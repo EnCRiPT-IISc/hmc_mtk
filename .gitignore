@@ -10,8 +10,6 @@ cls_data.*
 dump.*.xyz
 config_final.*.json
 config_trace
-# md input files written by the program, one per simulation
-md.*.json
 sim.log
 run.out
 

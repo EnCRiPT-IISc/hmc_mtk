@@ -290,25 +290,13 @@ contains
   end subroutine execute
 
   !====================================================================================================
-  !** Writes the final configuration and closes the files of the simulation
-  subroutine finalize(self)
+  !** Writes the final configuration to config_file and closes the files of the simulation
+  subroutine finalize(self,config_file)
     class(hmc), intent(inout), target :: self
+    character(len=*), intent(in) :: config_file
 
-    character(len=32) :: config_file
     integer :: m
 
-    associate(SimNo=>self%SimNo)
-      !** Save final config
-      if(SimNo < 10)then
-        write(config_file,'(a,i1,a)')'config_final.',SimNo,'.json'
-      elseif(SimNo < 100)then
-        write(config_file,'(a,i2,a)')'config_final.',SimNo,'.json'
-      elseif(SimNo < 1000)then
-        write(config_file,'(a,i3,a)')'config_final.',SimNo,'.json'
-      else
-        write(config_file,'(a,i4,a)')'config_final.',SimNo,'.json'
-      end if
-    end associate
     call self%mtk%write_config(trim(config_file))
 
     !** close files

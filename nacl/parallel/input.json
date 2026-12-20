@@ -1,8 +1,8 @@
 {
 "sim_type"          : "parallel",
+"md input prefix"   : "md",
 "umbrella sampling" : [[0.01, 40, 0.05, 10],
                        [0.01, 40, 0.05, 15]],
-"config files"      : ["config.1.json", "config.2.json"],
 "cluster"           : [{"center_type": ["Na", "Cl"], "rcut": 4.0, "min_neighbors": 4}],
 "OP"                : [{"type": "lq4", "center_type": ["Na", "Cl"], "neighbor_type": ["Na", "Cl"], "rcut": 4.0}],
 "crystal"           : {"classifier": "svm", "weights": [1.0], "intercept": -0.35, "rcut": 3.5},
