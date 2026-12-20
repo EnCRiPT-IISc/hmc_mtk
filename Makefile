@@ -77,33 +77,58 @@ PROG=simulate
 all: ${PROG}
 
 #----------------------------------------------------------------------------------------------------
-main.o : montecarlo.o
-montecarlo.o: system_module.o mcmoves.o input.o
-mcmoves.o: system_module.o
+main.o : montecarlo.o input.o
+montecarlo.o: order_parameter.o
 utils.o:
-system_module.o:
 spherical_harmonics.o:
 
-module1=nacl_module.o
-${module1}: mcmoves.o system_module.o utils.o spherical_harmonics.o
-
-# hydrate_module.f90 and hydrate_nlist.f90 are not in this folder: uncomment when they are added
-#module2=hydrate_module.o
-#submodule2_1=hydrate_nlist.o
-#
-#${module2}: mcmoves.o system_module.o utils.o spherical_harmonics.o
-#${submodule2_1}: ${module2}
-
 move1=verlet.o
-${move1}: system_module.o mcmoves.o
+${move1}: montecarlo.o
 
 move2=replica_exchange.o
-${move2}: system_module.o mcmoves.o
+${move2}: montecarlo.o
 
-input.o: system_module.o  mcmoves.o ${module1} ${module2} ${move1} ${move2}
+# submodule of montecarlo that reads the input: it uses the modules of the moves, of the
+# cluster, of the crystal and of the order parameters
+montecarlo_read.o: montecarlo.o ${move1} ${move2} cluster.o crystal.o order_parameter.o
 
-OBJECTS=spherical_harmonics.o system_module.o utils.o mcmoves.o montecarlo.o main.o input.o \
- ${module1} ${module2} ${submodule2_1} ${move1} ${move2}
+# submodules of montecarlo: properties and bias of a configuration; log, cls_data and dump
+montecarlo_properties.o: montecarlo.o cluster.o crystal.o
+montecarlo_output.o: montecarlo.o
+
+# order parameters
+order_parameter.o:
+
+op1=steinhardt.o
+${op1}: order_parameter.o spherical_harmonics.o
+
+op2=coordination_number.o
+${op2}: order_parameter.o
+
+# submodule of order_parameter that allocates the order parameters by type: it uses
+# their modules
+order_parameter_read.o: order_parameter.o ${op1} ${op2}
+
+# classifier of crystal-like atoms
+classifier.o:
+
+clf1=svm.o
+${clf1}: classifier.o
+
+# submodule of classifier that allocates the classifier by name: it uses the modules of
+# the classifiers
+classifier_read.o: classifier.o ${clf1}
+
+# largest cluster, and the largest crystal in it
+cluster.o: order_parameter.o utils.o
+crystal.o: cluster.o order_parameter.o classifier.o utils.o
+
+input.o:
+
+OBJECTS=spherical_harmonics.o utils.o montecarlo.o montecarlo_read.o \
+ montecarlo_properties.o montecarlo_output.o main.o input.o \
+ ${move1} ${move2} \
+ order_parameter.o order_parameter_read.o ${op1} ${op2} classifier.o classifier_read.o ${clf1} cluster.o crystal.o
 
 # every file uses md_mtk directly or through another module: recompile all of them when
 # the library's module file is reinstalled

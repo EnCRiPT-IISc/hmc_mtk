@@ -1,0 +1,15 @@
+{
+"__comment__"       : "NaCl nucleation according to Jiang 2018 paper but adapted to mol. theory (VERSION 3)",
+"sim_type"          : "sequential",
+"cluster"           : [{"center_type": ["Na", "Cl"], "rcut": 4.0, "min_neighbors": 4}],
+"OP"                : [{"type": "lq4", "center_type": ["Na", "Cl"], "neighbor_type": ["Na", "Cl"], "rcut": 4.0}],
+"crystal"           : {"classifier": "svm", "weights": [1.0], "intercept": -0.35, "rcut": 3.5},
+"umbrella sampling" : [[0.01, 40, 0.05, 10], 
+                       [0.01, 40, 0.05, 15]],
+"temperature"       : 298.0,
+"number of moves"   : 5000,
+"display frequency" : 100,
+"dump frequency"    : 100,
+"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 5}]
+}
+

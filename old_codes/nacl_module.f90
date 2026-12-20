@@ -8,7 +8,6 @@ module nacl_module
   use spherical_harmonics, only: sp_hrmcs
   use utils, only: IdentifyLargestCluster
   use system_module, only: base_system
-  use mcmoves, only: MC_move
   implicit none
   private
   save
@@ -267,7 +266,8 @@ contains
           theta=atan2(sqrt(rij(1)**2+rij(2)**2),rij(3))
           phi=atan2(rij(2),rij(1))
           do m=-l,l
-            qlm(m,atm1)=qlm(m,atm1)+sp_hrmcs(l,m,theta,phi)
+            !** the spherical harmonics are computed in double precision
+            qlm(m,atm1)=qlm(m,atm1)+cmplx(sp_hrmcs(l,m,real(theta,dp),real(phi,dp)),kind=pr)
           end do
         end if
       end do
@@ -323,9 +323,10 @@ contains
   end subroutine save_properties
 
   !=========================================================================================
-  subroutine print_log(system,log_unit,move_no)
+  subroutine print_log(system,log_unit,move_no,acceptance)
     class(nacl_system), intent(in) :: system
     integer, intent(in) :: log_unit, move_no
+    real(pr), intent(in) :: acceptance
 
     if(mod(move_no,system%display_frequency)/=0)return
 
@@ -334,7 +335,7 @@ contains
       write(log_unit,100)'#Iter','n','m','s','radius','min_dist','verlet'
       write(log_unit,200)move_no,P%n,P%m,P%s,P%radius,P%min_dist,0.0
     else
-      write(log_unit,200)move_no,P%n,P%m,P%s,P%radius,P%min_dist,real(MC_move(1)%move%n_accpt,pr)/real(MC_move(1)%move%n_moves,pr)
+      write(log_unit,200)move_no,P%n,P%m,P%s,P%radius,P%min_dist,acceptance
     end if
     end associate
     call flush(log_unit)
@@ -358,9 +359,9 @@ contains
     end if
 
     x(1:3,1:size(system%xdata)/3)=>system%xdata
-    write(dump_unit,*)system%n_atoms
+    write(dump_unit,*)system%natoms
     write(dump_unit,*)
-    do atm=1,system%n_atoms
+    do atm=1,system%natoms
       atype=system%AtomType(atm)
       select case(atype)
       case (1)

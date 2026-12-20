@@ -1,9 +1,8 @@
 module verlet
   use mpi_f08 , only: MPI_Bcast, MPI_comm, MPI_LOGICAL
-  use md_mtk, only: md_system, pr, dp, UNIT_TEMPERATURE, TO_KCAL
+  use md_mtk, only: pr, dp, UNIT_TEMPERATURE, TO_KCAL
   use json_module, only: json_core, json_value
-  use mcmoves, only: base_move
-  use system_module, only: base_system
+  use montecarlo, only: hmc, base_move
   implicit none
   private
 
@@ -28,86 +27,75 @@ contains
     call jCore%get(p0,tag,self%TrajectoryLength)
   end subroutine read_params
 
-  subroutine execute(self,mtk,rank,communicator,system,cls_unit)
-    class(verlet_move), intent(inout) :: self
-    type(md_system), intent(inout) :: mtk
-    integer, intent(in) :: rank
-    type(MPI_comm), intent(in) :: communicator
-    class(base_system), intent(inout), target :: system
-    integer, intent(in) :: cls_unit
+  !** Makes one move of the simulation sim: an md trajectory, accepted or rejected
+  subroutine execute(self,sim)
+    class(verlet_move), intent(inout), target :: self
+    class(hmc), intent(inout), target :: sim
 
-    real(pr), dimension(:), allocatable :: rx, ry, rz
-    real(pr), dimension(:), allocatable, target :: new_xdata
-    real(pr), dimension(:,:), pointer :: x
     real(dp) :: pe_old, ke_old, pe_new, ke_new
     real(dp) :: delta_energy, delta_bias, arg
     real(dp) :: kT
     real(dp) :: xrnd
+    real(pr) :: new_bias
     logical :: accpt
-    integer :: natoms, ierror
+    integer :: ierror
 
+    associate(mtk=>sim%mtk, rank=>sim%rank, communicator=>sim%communicator)
     self%n_moves=self%n_moves+1
-    natoms=mtk%natoms()
-    allocate(rx(natoms),ry(natoms),rz(natoms))
 
     !** Execute MD trajectory
     !** new velocities from the Maxwell-Boltzmann distribution at the hmc temperature
-    call mtk%new_velocities(system%temperature)
+    call mtk%new_velocities(sim%temperature)
     !** energy before the trajectory (the kinetic energy is that of the new velocities)
     call mtk%energy(pe_old,ke_old)
     call mtk%run(self%TrajectoryLength)
     !** energy after the trajectory
     call mtk%energy(pe_new,ke_new)
 
-    !** Gather atom positions (filled on rank 0 only)
-    call mtk%positions(rx,ry,rz)
+    !** Properties of the trial configuration, into sim%trial: the largest cluster and the
+    !** largest crystal in it. This call is made on all ranks, outside the rank 0 block:
+    !** it gathers neighbor lists from all the ranks of the md engine (the results are
+    !** filled on rank 0 only).
+    call sim%compute_properties
 
     accpt=.false.
     if(rank == 0)then
-      allocate(new_xdata(3*natoms))
-      new_xdata(1::3)=rx
-      new_xdata(2::3)=ry
-      new_xdata(3::3)=rz
-      x(1:3,1:natoms)=>new_xdata
+      !** biasing potential of the trial configuration
+      new_bias=sim%compute_bias(sim%trial)
+      !** energies and kT are in kcal/mol; the temperature is that of the hmc input
+      !** (T/UNIT_TEMPERATURE is kT in the units of the md engine)
+      kT=real(sim%temperature,dp)/UNIT_TEMPERATURE*TO_KCAL
+      delta_energy=(pe_new+ke_new)-(pe_old+ke_old)
+      delta_bias=new_bias-sim%bias
+      arg=delta_energy/kT+delta_bias
+      xrnd=real(mtk%random_number(),dp)
 
-      !** compute properties
-      call system%compute_properties(x,system%box)
-      if(system%bias_flag)then
-        !** compute biasing potential
-        call system%compute_bias
-        !** energies and kT are in kcal/mol; the temperature is that of the hmc input
-        !** (T/UNIT_TEMPERATURE is kT in the units of the md engine)
-        kT=real(system%temperature,dp)/UNIT_TEMPERATURE*TO_KCAL
-        delta_energy=(pe_new+ke_new)-(pe_old+ke_old)
-        delta_bias=system%new_bias-system%bias
-        arg=delta_energy/kT+delta_bias
-        xrnd=real(mtk%random_number(),dp)
-
-        if(arg < 0._dp)then
-          !** move accepted
-          accpt=.true.
-        elseif(arg < 75._dp .and. xrnd < exp(-arg))then
-          !** move accepted
-          accpt=.true.
-        end if
-        if(accpt)then
-          self%n_accpt=self%n_accpt+1
-          call system%update_properties
-          call move_alloc(new_xdata,system%xdata)
-        end if
+      if(arg < 0._dp)then
+        !** move accepted
+        accpt=.true.
+      elseif(arg < 75._dp .and. xrnd < exp(-arg))then
+        !** move accepted
+        accpt=.true.
       end if
-      !** Save properties
-      call system%save_properties(cls_unit)
+      if(accpt)then
+        self%n_accpt=self%n_accpt+1
+        sim%bias=new_bias
+      end if
     end if
 
     call MPI_Bcast(accpt, 1, MPI_LOGICAL, 0, communicator, ierror)
     if(accpt)then
       !** the new configuration becomes the one to return to
       call mtk%save_state
+      sim%current=sim%trial
     else
       !** return to the configuration before the trajectory
       call mtk%restore_state
     end if
+
+    !** Save the properties of the current configuration
+    if(rank == 0)call sim%save_properties
+    end associate
 
   end subroutine execute
 

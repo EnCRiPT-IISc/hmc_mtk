@@ -1,0 +1,18 @@
+{
+"sim_type"          : "sequential",
+"system OP"         : [{"name" : "c_n", "type" : "coordination number", "center_type": ["Na", "Cl"], "neighbor_type": ["Na", "Cl"], "rcut": 4.5}],
+"cluster size"      : ["order parameters": ["c_n"], "classification": "svm", "parameters": [4], "direction": "+"},
+"cluster OP"        : [{"name" : "lq4", "type" : "lq4", "center_type": ["Na", "Cl"], "neighbor_type": ["Na", "Cl"]},
+                       {"name" : "q8", "type" : "q8", "center_type": ["Na", "Cl"], "neighbor_type": ["Na", "Cl"]}],
+"solvent OP"        : [{"name" : "mcg-1", "type" : "mcg-1", "center_type": ["Na", "Cl"], "solvent atoms": ["Ow"]},
+"cluster CV"        : [{"name" : "m", "operation": "cluster", "order parameters": ["lq4","q8"], "classification": "svm", "parameters": [1.0, -5.0], "direction": "+"},
+                       {"name" : "p", "operation": "sum", "order parameters": ["lq4","q8"], "classification": "svm", "parameters": [1.0, -5.0], "direction": "+"},
+                       {"name" : "r", "operation": "radius"}],
+"umbrella sampling" : [[0.01, 40, 0.05, 10, 0.0, 35], 
+                       [0.01, 40, 0.05, 15, 0.0, 35]],
+"temperature"       : 298.0,
+"number of moves"   : 5000,
+"display frequency" : 100,
+"dump frequency"    : 100,
+"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 5}]
+}

@@ -3,10 +3,9 @@ module replica_exchange
                      MPI_LOGICAL, MPI_INTEGER, MPI_STATUS_IGNORE, &
                      MPI_Comm_rank, MPI_Comm_size, MPI_Sendrecv, MPI_Send, MPI_Recv, &
                      MPI_Gather
-  use md_mtk, only: md_system, pr, dp
+  use md_mtk, only: pr, dp
   use json_module, only: json_core, json_value
-  use mcmoves, only: base_move
-  use system_module, only: base_system
+  use montecarlo, only: hmc, base_move, properties
   implicit none
   private
 
@@ -29,15 +28,13 @@ contains
     call jCore%get(p0, "frequency", self%frequency)
   end subroutine read_params
 
-  subroutine execute(self, mtk, rank, communicator, system, cls_unit)
-    class(replica_exchange_move), intent(inout) :: self
-    type(md_system), intent(inout) :: mtk
-    integer, intent(in) :: rank
-    type(MPI_comm), intent(in) :: communicator
-    class(base_system), intent(inout), target :: system
-    integer, intent(in) :: cls_unit
+  !** Makes one move of the simulation sim: an exchange of configurations with a
+  !** neighboring simulation
+  subroutine execute(self, sim)
+    class(replica_exchange_move), intent(inout), target :: self
+    class(hmc), intent(inout), target :: sim
 
-    real(pr), dimension(:), allocatable :: partner_xdata
+    real(pr), dimension(:), allocatable :: my_xdata, partner_xdata
     real(pr), dimension(:), allocatable :: rx, ry, rz
     integer,  allocatable :: all_config_ids(:), window_of_config(:)
 
@@ -51,10 +48,13 @@ contains
     integer :: SimNo, n_sims, partner_SimNo, partner_world_rank
     integer :: partner_config_id
     integer :: k, c
+    integer :: my_sizes(2), partner_sizes(2)
+    type(properties) :: partner_props
 
+    associate(mtk=>sim%mtk, rank=>sim%rank, communicator=>sim%communicator)
     !** Step 1: Increment counter and determine simulation identity
     self%n_moves = self%n_moves + 1
-    natoms  = system%n_atoms
+    natoms  = sim%natoms
     natoms3 = 3 * natoms
 
     !** MPI type of real(pr): pr is the precision of the md engine
@@ -104,11 +104,25 @@ contains
 
     accpt = .false.
 
+    !** Positions of the current configuration, to send to the partner. The call is made
+    !** on all ranks of the simulation (the md engine gathers the positions from all of
+    !** them); the positions are filled on rank 0 only.
+    if (has_partner) then
+      allocate(rx(natoms), ry(natoms), rz(natoms))
+      call mtk%positions(rx, ry, rz)
+      if (rank == 0) then
+        allocate(my_xdata(natoms3))
+        my_xdata(1::3) = rx
+        my_xdata(2::3) = ry
+        my_xdata(3::3) = rz
+      end if
+    end if
+
     !** Step 3: Cross-replica exchange (rank 0 only, if has_partner)
     if (rank == 0 .and. has_partner) then
 
       !** Exchange current biases V_i(x_i) <-> V_j(x_j)
-      call MPI_Sendrecv(system%bias,  1, MPI_PR, partner_world_rank, 101, &
+      call MPI_Sendrecv(sim%bias,     1, MPI_PR, partner_world_rank, 101, &
                         partner_bias, 1, MPI_PR, partner_world_rank, 101, &
                         MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
 
@@ -117,14 +131,22 @@ contains
                         partner_config_id, 1, MPI_INTEGER, partner_world_rank, 107, &
                         MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
 
-      !** Exchange coordinates (system%xdata is the current configuration, kept on rank 0)
+      !** Exchange coordinates
       allocate(partner_xdata(natoms3))
-      call MPI_Sendrecv(system%xdata, natoms3, MPI_PR, partner_world_rank, 102, &
+      call MPI_Sendrecv(my_xdata, natoms3, MPI_PR, partner_world_rank, 102, &
                         partner_xdata, natoms3, MPI_PR, partner_world_rank, 102, &
                         MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
 
-      !** Exchange partner's pre-computed properties and evaluate OWN bias on them
-      call system%exchange_current_for_bias(partner_world_rank, my_new_bias, bias_valid)
+      !** Exchange the properties that enter the bias (cluster and crystal sizes of the
+      !** current configurations) and evaluate OWN bias on those of the partner
+      my_sizes=(/sim%current%cluster_size,sim%current%crystal_size/)
+      call MPI_Sendrecv(my_sizes,      2, MPI_INTEGER, partner_world_rank, 108, &
+                        partner_sizes, 2, MPI_INTEGER, partner_world_rank, 108, &
+                        MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
+      partner_props%cluster_size=partner_sizes(1)
+      partner_props%crystal_size=partner_sizes(2)
+      my_new_bias=sim%compute_bias(partner_props)
+      bias_valid=.true.
 
       !** Exchange newly-computed biases V_i(x_j) <-> V_j(x_i) and validity flags
       call MPI_Sendrecv(my_new_bias,      1, MPI_PR, partner_world_rank, 104, &
@@ -143,7 +165,7 @@ contains
         if (.not. bias_valid .or. .not. partner_bias_valid) then
           accpt = .false.
         else
-          delta = my_new_bias + partner_new_bias - system%bias - partner_bias
+          delta = my_new_bias + partner_new_bias - sim%bias - partner_bias
           xrnd  = real(mtk%random_number(),dp)
           if (delta <= 0._pr) then
             accpt = .true.
@@ -179,15 +201,14 @@ contains
     deallocate(all_config_ids)
 
     !** Save properties on rank 0 (always, matching verlet.f90:111)
-    if (rank == 0) call system%save_properties(cls_unit)
+    if (rank == 0) call sim%save_properties
 
     !** Step 4: Broadcast decision to all ranks in sub-communicator (verlet.f90:114 pattern)
     call MPI_Bcast(accpt, 1, MPI_LOGICAL, 0, communicator, ierror)
 
     if (accpt) then
       !** Give the partner's configuration to the md engine — collective across sub-communicator.
-      !** The positions are read on rank 0 only.
-      allocate(rx(natoms), ry(natoms), rz(natoms))
+      !** The positions are read on rank 0 only (rx, ry, rz were allocated above).
       if (rank == 0) then
         rx = partner_xdata(1::3)
         ry = partner_xdata(2::3)
@@ -197,21 +218,14 @@ contains
       call mtk%set_positions(rx, ry, rz)
       !** the new configuration becomes the one a rejected verlet move returns to
       call mtk%save_state
+      !** properties of the configuration received (on all ranks of the simulation)
+      call sim%compute_properties
+      sim%current=sim%trial
 
-      if (rank == 0) then
-        !** compute_properties and compute_bias already called on partner_xdata in Step 3;
-        !   update_properties copies system%new -> system%current to finalise the state
-        call system%update_properties
-        !** the current configuration is kept on rank 0
-        call move_alloc(partner_xdata, system%xdata)
-      end if
-
-      deallocate(rx, ry, rz)
-
-    else
-      !** Rejected: clean up coord array allocated on rank 0 during the exchange
-      if (rank == 0 .and. has_partner) deallocate(partner_xdata)
+      !** the bias of the configuration received was evaluated in Step 3
+      if (rank == 0) sim%bias=my_new_bias
     end if
+    end associate
 
   end subroutine execute
 

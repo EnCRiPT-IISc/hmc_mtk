@@ -1,8 +1,10 @@
 {
-"system"            : "nacl",
 "sim_type"          : "sequential",
-"simulations"       : [{"kn": 0.01, "n0": 40, "km": 0.05, "m0": 10, "ks": 0.0, "s0": 35},
-                       {"kn": 0.01, "n0": 40, "km": 0.05, "m0": 15, "ks": 0.0, "s0": 35}],
+"umbrella sampling" : [[0.01, 40, 0.05, 10],
+                       [0.01, 40, 0.05, 15]],
+"cluster"           : [{"center_type": ["Na", "Cl"], "rcut": 4.0, "min_neighbors": 4}],
+"OP"                : [{"type": "lq4", "center_type": ["Na", "Cl"], "neighbor_type": ["Na", "Cl"], "rcut": 4.0}],
+"crystal"           : {"classifier": "svm", "weights": [1.0], "intercept": -0.35, "rcut": 3.5},
 "temperature"       : 298.0,
 "number of moves"   : 5000,
 "display frequency" : 100,

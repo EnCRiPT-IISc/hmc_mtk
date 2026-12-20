@@ -1,5 +1,5 @@
 module system_module
-  use md_mtk, only: md_system, pr
+  use md_mtk, only: pr
   use json_module, only: json_core, json_value
   implicit none
   public
@@ -14,7 +14,7 @@ module system_module
     integer :: n_move_types
 
     !** md engine variables
-    integer :: n_atoms
+    integer :: natoms, natom_types
     real(pr), dimension(:), allocatable :: xdata
     integer, dimension(:), allocatable :: AtomType
 
@@ -23,8 +23,6 @@ module system_module
     real(pr) :: new_box, new_bias
     logical :: bias_flag
   contains
-    procedure :: read_from_mtk
-    procedure :: initial_calculations
     procedure(read_interface), deferred :: read_params
     procedure(init_interface), deferred :: init
     procedure(dump_interface), deferred :: dump
@@ -73,10 +71,12 @@ module system_module
       integer, intent(in) :: cls_unit
     end subroutine save_interface
 
-    subroutine print_interface(system,log_unit,move_no)
+    !** acceptance: fraction of the moves of the first type that were accepted
+    subroutine print_interface(system,log_unit,move_no,acceptance)
       import
       class(base_system), intent(in) :: system
       integer, intent(in) :: log_unit, move_no
+      real(pr), intent(in) :: acceptance
     end subroutine print_interface
 
     subroutine bias_interface(system)
@@ -92,65 +92,5 @@ module system_module
       logical, intent(out) :: bias_valid
     end subroutine exchange_current_interface
   end interface
-
-contains
-  !** Reads the variables of the md engine.
-  !** Call on all ranks. Positions are available on rank 0 only (zero on the other ranks)
-  subroutine read_from_mtk(system,mtk)
-    class(base_system), intent(inout), target :: system
-    type(md_system), intent(inout) :: mtk
-
-    real(pr), dimension(:), allocatable :: rx, ry, rz
-    integer, dimension(:), allocatable :: ids, types
-    integer :: n
-
-    !** Number of atoms
-    n=mtk%natoms()
-    system%n_atoms=n
-
-    !** Atom Types, stored by atom ID (the index of the positions)
-    allocate(ids(n),types(n))
-    call mtk%atoms(ids,types)
-    if(allocated(system%AtomType))deallocate(system%AtomType)
-    allocate(system%AtomType(n))
-    system%AtomType(ids)=types
-
-    !** box size
-    system%box=mtk%box_length()
-
-    !** Gather atoms positions
-    allocate(rx(n),ry(n),rz(n))
-    rx=0._pr
-    ry=0._pr
-    rz=0._pr
-    call mtk%positions(rx,ry,rz)
-    if(allocated(system%xdata))deallocate(system%xdata)
-    allocate(system%xdata(3*n))
-    system%xdata(1::3)=rx
-    system%xdata(2::3)=ry
-    system%xdata(3::3)=rz
-
-  end subroutine read_from_mtk
-
-  subroutine initial_calculations(system,log_unit)
-    class(base_system), intent(inout), target :: system
-    integer, intent(in) :: log_unit
-
-    real(pr), dimension(:,:), pointer :: x
-
-    !** initialize variables of system
-    call system%init
-
-    !** compute properties
-    x(1:3,1:size(system%xdata)/3)=>system%xdata
-    call system%compute_properties(x,system%box)
-    !** compute biasing potential
-    call system%update_properties
-    call system%compute_bias
-    !** update properties
-    call system%update_properties
-    !** print log
-    call system%print_log(log_unit,0)
-  end subroutine initial_calculations
 
 end module system_module
