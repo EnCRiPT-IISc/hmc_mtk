@@ -31,6 +31,16 @@ contains
     call jCore%get(p0, "sim_type", sim_type_tmp)
     sim_type = sim_type_tmp
 
+    call jCore%get(p0, "md input prefix", md_prefix, is_found)
+    if(is_found)then
+      md_prefix=trim(adjustl(md_prefix))
+      is_found=(len(md_prefix) > 0)
+    end if
+    if(.not. is_found)then
+      write(0,'(3a)')' Error: entry "md input prefix" not found in ',trim(input_file)
+      error stop
+    end if
+
     !** one member of "umbrella sampling" per simulation
     call jCore%get(p0, "umbrella sampling", p1, is_found)
     if(.not. is_found)then
@@ -40,16 +50,6 @@ contains
     call jCore%info(p1, var_type=var_type, n_children=n_sims)
     if(var_type /= 3 .or. n_sims == 0)then    ! 3 is json_array of json-fortran
       write(0,'(a)')' Error: "umbrella sampling" must be an array with one member per simulation'
-      error stop
-    end if
-
-    call jCore%get(p0, "md input prefix", md_prefix, is_found)
-    if(is_found)then
-      md_prefix=trim(adjustl(md_prefix))
-      is_found=(len(md_prefix) > 0)
-    end if
-    if(.not. is_found)then
-      write(0,'(3a)')' Error: entry "md input prefix" not found in ',trim(input_file)
       error stop
     end if
 

@@ -1,5 +1,6 @@
 !** What hmc writes during a simulation: the log, the properties (cls_data) and the dump.
 submodule (montecarlo) montecarlo_output
+  use collective_variable, only: strlen
   implicit none
 
 contains
@@ -8,20 +9,43 @@ contains
     integer, intent(in) :: move_no
     real(pr), intent(in) :: acceptance
 
+    character(len=:), allocatable :: head_format, line_format
+    character(len=strlen), dimension(:), allocatable :: title
+    character(len=12) :: width
+    integer :: i, j
+
     if(mod(move_no,self%display_frequency) /= 0)return
 
-    if(move_no == 0)write(self%log_unit,100)'#Iter','cluster','crystal','bias','verlet'
-    write(self%log_unit,200)move_no,self%current%cluster_size,self%current%crystal_size,self%bias,acceptance
-    call flush(self%log_unit)
+    !** One column per collective variable, between those of the crystal and of the
+    !** bias. It is headed by the name with its blanks replaced by underscores, and is as
+    !** wide as the name if that is longer than the 10 characters of the other columns.
+    allocate(title(size(self%cv)))
+    head_format='(a10,2(4x,a10)'
+    line_format='(3(i10,4x)'
+    do i=1,size(self%cv)
+      title(i)=self%cv(i)%cv%name
+      do j=1,len_trim(title(i))
+        if(title(i)(j:j) == ' ')title(i)(j:j)='_'
+      end do
+      write(width,'(i0)')max(10,len_trim(title(i)))
+      head_format=head_format//',4x,a'//trim(width)
+      line_format=line_format//',f'//trim(width)//'.4,4x'
+    end do
+    head_format=head_format//',2(4x,a10))'
+    line_format=line_format//',f10.4,4x,f10.4)'
 
-100 format(a10,4(4x,a10))
-200 format(3(i10,4x),2(f10.4,4x))
+    if(move_no == 0)write(self%log_unit,head_format)'#Iter','cluster','crystal', &
+      (adjustr(title(i)(1:max(10,len_trim(title(i))))),i=1,size(title)),'bias','verlet'
+    write(self%log_unit,line_format)move_no,self%current%cluster_size,self%current%crystal_size, &
+      self%current%cv,self%bias,acceptance
+    call flush(self%log_unit)
   end subroutine print_log
 
   module subroutine save_properties(self)
     class(hmc), intent(in) :: self
 
-    write(self%cls_unit)self%current%cluster_size,self%current%crystal_size,self%bias
+    write(self%cls_unit)self%current%cluster_size,self%current%crystal_size,size(self%current%cv), &
+      self%current%cv,self%bias
   end subroutine save_properties
 
   module subroutine dump(self,move_no)

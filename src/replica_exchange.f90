@@ -47,7 +47,7 @@ contains
     integer :: world_rank, nprocs, sub_size
     integer :: SimNo, n_sims, partner_SimNo, partner_world_rank
     integer :: partner_config_id
-    integer :: k, c
+    integer :: k, c, n_cv
     integer :: my_sizes(2), partner_sizes(2)
     type(properties) :: partner_props
 
@@ -137,14 +137,22 @@ contains
                         partner_xdata, natoms3, MPI_PR, partner_world_rank, 102, &
                         MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
 
-      !** Exchange the properties that enter the bias (cluster and crystal sizes of the
-      !** current configurations) and evaluate OWN bias on those of the partner
+      !** Exchange the properties that enter the bias (cluster and crystal sizes and
+      !** collective variables of the current configurations) and evaluate OWN bias on
+      !** those of the partner
       my_sizes=(/sim%current%cluster_size,sim%current%crystal_size/)
       call MPI_Sendrecv(my_sizes,      2, MPI_INTEGER, partner_world_rank, 108, &
                         partner_sizes, 2, MPI_INTEGER, partner_world_rank, 108, &
                         MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
       partner_props%cluster_size=partner_sizes(1)
       partner_props%crystal_size=partner_sizes(2)
+      !** and the collective variables: both simulations have the same ones
+      n_cv=size(sim%current%cv)
+      allocate(partner_props%cv(n_cv))
+      if (n_cv > 0) &
+        call MPI_Sendrecv(sim%current%cv,   n_cv, MPI_PR, partner_world_rank, 109, &
+                          partner_props%cv, n_cv, MPI_PR, partner_world_rank, 109, &
+                          MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
       my_new_bias=sim%compute_bias(partner_props)
       bias_valid=.true.
 

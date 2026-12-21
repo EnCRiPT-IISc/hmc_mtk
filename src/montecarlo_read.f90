@@ -9,6 +9,7 @@ submodule (montecarlo) montecarlo_read
   use cluster, only: read_cluster_params
   use crystal, only: read_crystal_params
   use order_parameter, only: read_ops
+  use collective_variable, only: read_cvs
   implicit none
 
 contains
@@ -27,38 +28,15 @@ contains
     call json%get_core(jCore)
     call json%get(p0)
 
-    !** parameters of the bias of this simulation: member SimNo of "umbrella sampling",
-    !** which has one member per simulation, each an array of four numbers kn, n0, km, m0:
-    !**   "umbrella sampling" : [[0.01, 40, 0.05, 10],
-    !**                          [0.01, 40, 0.05, 15]]
-    read_bias:block
-      real(pr), dimension(:), allocatable :: params
-      integer :: var_type, n_sims
-      logical :: is_found
-      character(len=12) :: c1
-
-      write(c1,'(i0)')SimNo
-      call jCore%get(p0,"umbrella sampling",p1,is_found)
-      if(.not. is_found)call stop_input('entry "umbrella sampling" not found')
-      call jCore%info(p1,var_type=var_type,n_children=n_sims)
-      if(var_type /= 3)call stop_input('"umbrella sampling" must be an array with one member per simulation')    ! 3 is json_array of json-fortran
-      if(SimNo > n_sims)call stop_input('"umbrella sampling" has no member for simulation '//trim(c1))
-      call jCore%get_child(p1,SimNo,p2)
-      call jCore%info(p2,var_type=var_type)
-      if(var_type == 3)call jCore%get(p2,params)
-      if(var_type /= 3 .or. jCore%failed()) &
-        call stop_input('member '//trim(c1)//' of "umbrella sampling" must be an array of four numbers')
-      if(size(params) /= 4) &
-        call stop_input('member '//trim(c1)//' of "umbrella sampling" must have four numbers: kn, n0, km, m0')
-      self%kn=params(1)
-      self%n0=params(2)
-      self%km=params(3)
-      self%m0=params(4)
-    end block read_bias
-
-    !** Read simulation settings
+    !** The entries are read in the order in which they are written in the input file:
+    !** settings of the simulation and its moves, output frequencies, cluster, order
+    !** parameters, crystal, collective variables, and the bias last.
     call jCore%get(p0,"temperature",self%temperature)
     call jCore%get(p0,"number of moves",self%number_of_moves)
+
+    !** set mc moves
+    call self%read_moves(jCore,p0)
+
     call jCore%get(p0,"display frequency",self%display_frequency)
     call jCore%get(p0,"dump frequency",self%dump_frequency)
 
@@ -68,8 +46,83 @@ contains
     call read_ops(jCore,p0,"OP",self%mtk,self%cluster_op)
     call read_crystal_params(jCore,p0,self%mtk,size(self%cluster_op))
 
-    !** set mc moves
-    call self%read_moves(jCore,p0)
+    !** the collective variables ("CV"; there may be none). They are read before the
+    !** bias, whose number of parameters depends on their number.
+    call read_cvs(jCore,p0,"CV",self%mtk,self%cv)
+
+    !** parameters of the bias of this simulation: member SimNo of "umbrella sampling",
+    !** which has one member per simulation. A member is an array of the four numbers
+    !** kn, n0, km, m0, followed by one pair per collective variable, in the order of
+    !** "CV": its force constant and its target value. With two collective variables:
+    !**   "umbrella sampling" : [[0.01, 40, 0.05, 10,  0.5, 8.0,  0.0, 0.0],
+    !**                          [0.01, 40, 0.05, 15,  0.5, 9.0,  0.0, 0.0]]
+    !** The pairs are optional and may be given for the first collective variables only:
+    !** a collective variable without a pair has a force constant of zero, which leaves
+    !** it out of the bias (it is still computed and written). All the members must have
+    !** the same number of numbers: a collective variable that is biased in one simulation
+    !** is given a pair in all of them, with a force constant of zero where it is not.
+    read_bias:block
+      real(pr), dimension(:), allocatable :: params
+      integer :: var_type, n_sims, n_cv, n_params, n_given, n_first, n_this, i
+      logical :: is_found
+      character(len=12) :: c1, c2, c3, c4, c5
+
+      n_cv=size(self%cv)
+      n_params=4+2*n_cv
+      write(c1,'(i0)')SimNo
+      write(c2,'(i0)')n_params
+      write(c3,'(i0)')n_cv
+      call jCore%get(p0,"umbrella sampling",p1,is_found)
+      if(.not. is_found)call stop_input('entry "umbrella sampling" not found')
+      call jCore%info(p1,var_type=var_type,n_children=n_sims)
+      if(var_type /= 3)call stop_input('"umbrella sampling" must be an array with one member per simulation')    ! 3 is json_array of json-fortran
+      if(SimNo > n_sims)call stop_input('"umbrella sampling" has no member for simulation '//trim(c1))
+      !** the same number of numbers in every member
+      do i=1,n_sims
+        call jCore%get_child(p1,i,p2)
+        call jCore%info(p2,n_children=n_this)
+        if(i == 1)n_first=n_this
+        if(n_this /= n_first)then
+          write(c2,'(i0)')i
+          write(c4,'(i0)')n_this
+          write(c5,'(i0)')n_first
+          call stop_input('member '//trim(c2)//' of "umbrella sampling" has '//trim(c4)//' numbers and member 1 has '// &
+                          trim(c5)//': all the simulations must have the same number (use a force constant of zero'// &
+                          ' for a collective variable that is not biased in a simulation)')
+        end if
+      end do
+      write(c2,'(i0)')n_params
+      call jCore%get_child(p1,SimNo,p2)
+      call jCore%info(p2,var_type=var_type)
+      if(var_type == 3)call jCore%get(p2,params)
+      if(var_type /= 3 .or. jCore%failed()) &
+        call stop_input('member '//trim(c1)//' of "umbrella sampling" must be an array of numbers')
+      if(size(params) < 4) &
+        call stop_input('member '//trim(c1)//' of "umbrella sampling" must have at least four numbers: kn, n0, km, m0')
+      if(size(params) /= 4 .and. n_cv == 0) &
+        call stop_input('member '//trim(c1)//' of "umbrella sampling" must have four numbers: kn, n0, km, m0'// &
+                        ' (there are no collective variables in "CV")')
+      if(size(params) > n_params) &
+        call stop_input('member '//trim(c1)//' of "umbrella sampling" must have at most '//trim(c2)// &
+                        ' numbers: kn, n0, km, m0, then a force constant and a target value for each of the '// &
+                        trim(c3)//' collective variables of "CV"')
+      if(mod(size(params),2) /= 0) &
+        call stop_input('member '//trim(c1)//' of "umbrella sampling": after kn, n0, km, m0 the numbers come in pairs,'// &
+                        ' a force constant and a target value for a collective variable')
+      self%kn=params(1)
+      self%n0=params(2)
+      self%km=params(3)
+      self%m0=params(4)
+      !** the collective variables without a pair are not biased
+      n_given=(size(params)-4)/2
+      !** (in sequential mode the arrays are left from the previous simulation)
+      if(allocated(self%k_cv))deallocate(self%k_cv,self%cv0)
+      allocate(self%k_cv(n_cv),self%cv0(n_cv))
+      self%k_cv=0._pr
+      self%cv0=0._pr
+      self%k_cv(1:n_given)=params(5:size(params):2)
+      self%cv0(1:n_given)=params(6:size(params):2)
+    end block read_bias
 
     call json%destroy()
 

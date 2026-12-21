@@ -3,6 +3,7 @@ module montecarlo
   use md_mtk, only: md_system, pr, dp, sp
   use json_module, only: json_core, json_value
   use order_parameter, only: op_container
+  use collective_variable, only: cv_container
   implicit none
   private
 
@@ -14,6 +15,9 @@ module montecarlo
     !** one element per atom (atom ID): the atoms of the largest cluster and of the
     !** largest crystal. Filled on rank 0 only.
     logical, dimension(:), allocatable :: cluster_flag, crystal_flag
+    !** values of the collective variables ("CV" of the input file), in their order
+    !** there. Filled on rank 0 only.
+    real(pr), dimension(:), allocatable :: cv
   end type properties
 
   !** A Monte Carlo move. The concrete moves extend base_move in their own modules.
@@ -51,6 +55,8 @@ module montecarlo
     !** parameters of the bias of this simulation (see compute_bias)
     real(pr) :: kn, km
     real(pr) :: n0, m0
+    !** and one pair per collective variable: force constant and target value
+    real(pr), dimension(:), allocatable :: k_cv, cv0
 
     !** the md engine: only one can exist in a process
     type(md_system) :: mtk
@@ -60,6 +66,9 @@ module montecarlo
     !** Their values are those of the configuration for which compute_properties was
     !** last called.
     type(op_container), dimension(:), allocatable :: cluster_op
+    !** the collective variables ("CV" of the input file); there may be none. They hold
+    !** their parameters: their values are in current and trial.
+    type(cv_container), dimension(:), allocatable :: cv
     !** properties of the current configuration, and of the trial configuration of a move
     type(properties) :: current, trial
 
@@ -133,9 +142,10 @@ module montecarlo
     end subroutine read_from_mtk
 
     !** Properties of the present configuration of the md engine, into self%trial: the largest
-    !** cluster, the order parameters of its atoms, and the largest crystal in it.
-    !** Call on all ranks: the neighbor lists are gathered from all the ranks of the md
-    !** engine. The results are filled on rank 0 only.
+    !** cluster, the order parameters of its atoms, the largest crystal in it, and the
+    !** collective variables.
+    !** Call on all ranks: the neighbor lists and the positions are gathered from all the
+    !** ranks of the md engine. The results are filled on rank 0 only.
     !** The body is in the submodule montecarlo_properties (montecarlo_properties.f90).
     module subroutine compute_properties(self)
       class(hmc), intent(inout), target :: self
@@ -143,6 +153,7 @@ module montecarlo
 
     !** Bias of a configuration with the properties p, in units of kT:
     !**   kn (cluster size - n0)^2 + km (crystal size - m0)^2
+    !**     + sum over the collective variables of k_cv (value - cv0)^2
     !** The body is in the submodule montecarlo_properties (montecarlo_properties.f90).
     module function compute_bias(self,p) result(bias)
       class(hmc), intent(in) :: self
@@ -151,8 +162,9 @@ module montecarlo
     end function compute_bias
 
     !** Writes the properties of the current configuration and its bias to the log file
-    !** (rank 0), every display_frequency moves. acceptance: fraction of the moves of the
-    !** first type that were accepted.
+    !** (rank 0), every display_frequency moves: the sizes of the cluster and of the
+    !** crystal, the collective variables, the bias. acceptance: fraction of the moves of
+    !** the first type that were accepted.
     !** The body is in the submodule montecarlo_output (montecarlo_output.f90).
     module subroutine print_log(self,move_no,acceptance)
       class(hmc), intent(in) :: self
@@ -161,7 +173,8 @@ module montecarlo
     end subroutine print_log
 
     !** Writes the properties of the current configuration and its bias to the unformatted
-    !** file cls_data (rank 0): cluster size, crystal size (integers) and bias (real(pr))
+    !** file cls_data (rank 0), as one record: cluster size, crystal size, number of
+    !** collective variables (integers), their values and the bias (real(pr))
     !** The body is in the submodule montecarlo_output (montecarlo_output.f90).
     module subroutine save_properties(self)
       class(hmc), intent(in) :: self
@@ -192,6 +205,7 @@ contains
     integer, intent(in) :: rank, SimNo
 
     character(len=20) :: log_file, cls_file, dump_file
+    integer :: i
 
     self%communicator=communicator
     self%rank=rank
@@ -202,6 +216,11 @@ contains
 
     !** read variables from md engine
     call self%read_from_mtk
+
+    !** what the collective variables prepare once (on all ranks)
+    do i=1,size(self%cv)
+      call self%cv(i)%cv%init(self%mtk)
+    end do
 
     !** properties and bias of the starting configuration (on all ranks)
     call self%compute_properties

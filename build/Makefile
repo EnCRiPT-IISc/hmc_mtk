@@ -7,7 +7,7 @@
 #     Linux     intel      mpiifx      ~/.local/include/ifx
 #
 # Layout (this file is in build/; ".." is the top folder of the package):
-#     ../src       source files
+#     ../src       source files (concrete types in ../src/op, ../src/classifier, ../src/cv)
 #     .            object files and module files (*.mod, *.smod)
 #     ../bin       simulate
 #
@@ -83,8 +83,9 @@ TOP = ..
 SRC = ${TOP}/src
 BIN = ${TOP}/bin
 
-# sources are looked up in ${SRC}
-VPATH = ${SRC}
+# sources are looked up in ${SRC} and in its folders of concrete types: the order
+# parameters (op), the classifiers (classifier) and the collective variables (cv)
+VPATH = ${SRC} ${SRC}/op ${SRC}/classifier ${SRC}/cv
 
 PROG = ${BIN}/simulate
 
@@ -93,7 +94,7 @@ all: ${PROG}
 
 #----------------------------------------------------------------------------------------------------
 main.o : montecarlo.o input.o
-montecarlo.o: order_parameter.o
+montecarlo.o: order_parameter.o collective_variable.o
 utils.o:
 spherical_harmonics.o:
 
@@ -105,13 +106,13 @@ ${move2}: montecarlo.o
 
 # submodule of montecarlo that reads the input: it uses the modules of the moves, of the
 # cluster, of the crystal and of the order parameters
-montecarlo_read.o: montecarlo.o ${move1} ${move2} cluster.o crystal.o order_parameter.o
+montecarlo_read.o: montecarlo.o ${move1} ${move2} cluster.o crystal.o order_parameter.o collective_variable.o
 
 # submodules of montecarlo: properties and bias of a configuration; log, cls_data and dump
 montecarlo_properties.o: montecarlo.o cluster.o crystal.o
-montecarlo_output.o: montecarlo.o
+montecarlo_output.o: montecarlo.o collective_variable.o
 
-# order parameters
+# order parameters: the abstract type is in src, the concrete ones and the reader in src/op
 order_parameter.o:
 
 op1=steinhardt.o
@@ -124,7 +125,8 @@ ${op2}: order_parameter.o
 # their modules
 order_parameter_read.o: order_parameter.o ${op1} ${op2}
 
-# classifier of crystal-like atoms
+# classifier of crystal-like atoms: the abstract type is in src, the concrete ones and
+# the reader in src/classifier
 classifier.o:
 
 clf1=svm.o
@@ -133,6 +135,20 @@ ${clf1}: classifier.o
 # submodule of classifier that allocates the classifier by name: it uses the modules of
 # the classifiers
 classifier_read.o: classifier.o ${clf1}
+
+# collective variables: the abstract type is in src, the concrete ones and the reader
+# in src/cv
+collective_variable.o: order_parameter.o
+
+cv1=radius.o
+${cv1}: collective_variable.o
+
+cv2=min_solvent.o
+${cv2}: collective_variable.o order_parameter.o
+
+# submodule of collective_variable that allocates the collective variables by name: it
+# uses their modules
+collective_variable_read.o: collective_variable.o ${cv1} ${cv2}
 
 # largest cluster, and the largest crystal in it
 cluster.o: order_parameter.o utils.o
@@ -143,7 +159,8 @@ input.o:
 OBJECTS=spherical_harmonics.o utils.o montecarlo.o montecarlo_read.o \
  montecarlo_properties.o montecarlo_output.o main.o input.o \
  ${move1} ${move2} \
- order_parameter.o order_parameter_read.o ${op1} ${op2} classifier.o classifier_read.o ${clf1} cluster.o crystal.o
+ order_parameter.o order_parameter_read.o ${op1} ${op2} classifier.o classifier_read.o ${clf1} cluster.o crystal.o \
+ collective_variable.o collective_variable_read.o ${cv1} ${cv2}
 
 # every file uses md_mtk directly or through another module: recompile all of them when
 # the library's module file is reinstalled

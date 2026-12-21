@@ -1,8 +1,8 @@
 # HMC-MTK
 
 Hybrid Monte Carlo with umbrella sampling for nucleation studies, written in Fortran.
-The molecular dynamics is done by the MD-MTK library; this program
-supplies the Monte Carlo moves, the order parameters and the bias.
+The molecular dynamics is done by the MD-MTK library; this program supplies the Monte
+Carlo moves, the order parameters, the collective variables and the bias.
 
 Each Monte Carlo move is a short constant-energy MD trajectory from fresh
 Maxwell-Boltzmann velocities, accepted or rejected with the Metropolis test. The bias
@@ -10,6 +10,9 @@ acts on two sizes that are computed after every move:
 
 - the **cluster size**: the number of atoms in the largest cluster,
 - the **crystal size**: the number of atoms in the largest crystal inside that cluster.
+
+Further collective variables, such as the radius of the cluster, can be listed in the
+input file; they are written with the two sizes and can be given a bias of their own.
 
 Several bias windows can be run one after the other, or side by side with replica
 exchange between neighbouring windows.
@@ -58,17 +61,20 @@ among them.
 {
 "sim_type"          : "parallel",
 "md input prefix"   : "md",
-"umbrella sampling" : [[0.01, 40, 0.05, 10],
-                       [0.01, 40, 0.05, 15]],
+"temperature"       : 298.0,
+"number of moves"   : 5000,
+"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 100},
+                       {"name": "replica exchange", "frequency": 10}],
+"display frequency" : 100,
+"dump frequency"    : 100,
 "cluster"           : [{"center_type": ["Na", "Cl"], "rcut": 4.0, "min_neighbors": 4}],
 "OP"                : [{"type": "lq4", "center_type": ["Na", "Cl"], "neighbor_type": ["Na", "Cl"], "rcut": 4.0}],
 "crystal"           : {"classifier": "svm", "weights": [1.0], "intercept": -0.35, "rcut": 3.5},
-"temperature"       : 298.0,
-"number of moves"   : 5000,
-"display frequency" : 100,
-"dump frequency"    : 100,
-"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 100},
-                       {"name": "replica exchange", "frequency": 10}]
+"CV"                : [{"name": "cluster radius"},
+                       {"name": "crystal radius"},
+                       {"name": "min solvent", "solvent_type": ["O"]}],
+"umbrella sampling" : [[0.01, 40, 0.05, 10,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0],
+                       [0.01, 40, 0.05, 15,  0.0, 0.0,  0.0, 0.0,  0.0, 0.0]]
 }
 ```
 
@@ -76,26 +82,30 @@ among them.
 |---|---|
 | `sim_type` | `"sequential"` or `"parallel"` (see below) |
 | `md input prefix` | Simulation `N` reads the MD-MTK input file `<prefix>.N.json` |
-| `umbrella sampling` | One member per simulation: `[kn, n0, km, m0]` |
+| `temperature` | Temperature in K, used for the velocities and the Metropolis test |
+| `number of moves` | Moves per simulation |
+| `moves` | The Monte Carlo moves |
+| `display frequency` | A line is written to the log every this many moves |
+| `dump frequency` | A frame is written to the dump every this many moves; 0 for none |
 | `cluster` | Definition of a cluster |
 | `OP` | Order parameters computed for the atoms of the largest cluster |
 | `crystal` | Classifier that marks atoms as crystal-like, and the crystal cutoff |
-| `temperature` | Temperature in K, used for the velocities and the Metropolis test |
-| `number of moves` | Moves per simulation |
-| `display frequency` | A line is written to the log every this many moves |
-| `dump frequency` | A frame is written to the dump every this many moves; 0 for none |
-| `moves` | The Monte Carlo moves |
+| `CV` | Collective variables (optional) |
+| `umbrella sampling` | One member per simulation: `[kn, n0, km, m0]`, then optionally a force constant and a target for each collective variable |
 
+The entries may be written in any order; the program reads them in the order shown.
 Atom types are given by their names in the force-field file. Lengths are in Å. Every
 `rcut` must be no larger than the pair cutoff of the MD engine.
 
-### Bias
+### Moves
 
-For simulation `N`, member `N` of `"umbrella sampling"` gives the bias, in units of kT:
+| `name` | Keys | What it does |
+|---|---|---|
+| `verlet` | `weight`, `trajectory length` | An MD trajectory of that many timesteps |
+| `replica exchange` | `frequency` | Every `frequency` moves, exchanges configurations with a neighbouring simulation (parallel mode) |
 
-```
-kn (cluster size - n0)^2 + km (crystal size - m0)^2
-```
+A move with a `weight` is chosen at random with probability proportional to its weight.
+A move with a `frequency` is made by all simulations together at fixed intervals.
 
 ### Cluster
 
@@ -117,7 +127,7 @@ neighbours, and a cutoff.
 | `c_no` | Coordination number |
 
 Write the value of l in place of `l`, from 2 to 16: `q6`, `lq4`, `w6`, `q6_avg`. The
-definitions are in the header of `src/steinhardt.f90`.
+definitions are in the header of `src/op/steinhardt.f90`.
 
 ### Crystal
 
@@ -135,15 +145,45 @@ intercept + sum_k weights(k) (x(k) - mean(k)) / scale(k)  >  0
 `weights` has one number per order parameter, in the order of `"OP"`. `mean` and
 `scale` are optional and default to 0 and 1.
 
-### Moves
+### Collective variables
 
-| `name` | Keys | What it does |
+Each entry of `"CV"` has a `name`. The entry is optional.
+
+| `name` | Keys | Value |
 |---|---|---|
-| `verlet` | `weight`, `trajectory length` | An MD trajectory of that many timesteps |
-| `replica exchange` | `frequency` | Every `frequency` moves, exchanges configurations with a neighbouring simulation (parallel mode) |
+| `cluster radius` | | Largest distance of an atom of the cluster from the centroid of the cluster |
+| `crystal radius` | | Largest distance of an atom of the crystal from the centroid of the crystal; 0 if there is no crystal |
+| `min solvent` | `solvent_type` | Smallest distance of an atom of the types `solvent_type` from the centroid of the cluster |
 
-A move with a `weight` is chosen at random with probability proportional to its weight.
-A move with a `frequency` is made by all simulations together at fixed intervals.
+The centroids are unweighted. The collective variables are computed after every move,
+written to the log and to `cls_data`, and can be biased (see "Bias"). Which ones are
+useful depends on the system studied: see "Extending" to add one.
+
+### Bias
+
+For simulation `N`, member `N` of `"umbrella sampling"` gives the bias, in units of kT:
+
+```
+kn (cluster size - n0)^2 + km (crystal size - m0)^2 + sum_i k_i (CV_i - c_i)^2
+```
+
+A member holds `kn, n0, km, m0`, followed by one pair `k_i, c_i` (force constant and
+target value) for each collective variable, in the order of `"CV"`.
+
+- The pairs are optional and may be given for the first collective variables only. A
+  collective variable without a pair has `k_i = 0`: it is computed and written but not
+  biased. With three collective variables a member has 4, 6, 8 or 10 numbers.
+- All the members must have the same number of numbers. A collective variable that is
+  biased in one simulation gets a pair in all of them, with `k_i = 0` where it is not
+  biased.
+
+With the three collective variables of the sample above, this biases only the cluster
+radius, towards 8 Å in the first simulation and 9 Å in the second:
+
+```json
+"umbrella sampling" : [[0.01, 40, 0.05, 10,  0.5, 8.0],
+                       [0.01, 40, 0.05, 15,  0.5, 9.0]]
+```
 
 ## Sequential and parallel runs
 
@@ -168,8 +208,8 @@ One set of files per simulation `N`, written in the folder of the run:
 
 | File | Contents |
 |---|---|
-| `SimulationLog.N` | Move number, cluster size, crystal size, bias, and the fraction of accepted moves of the first move type |
-| `cls_data.N` | Unformatted: cluster size, crystal size (integers) and bias (single-precision real), one record per move made, replica exchanges included |
+| `SimulationLog.N` | Move number, cluster size, crystal size, the collective variables, bias, and the fraction of accepted moves of the first move type |
+| `cls_data.N` | Unformatted, one record per move made, replica exchanges included: cluster size, crystal size, number of collective variables (integers), then their values and the bias (single-precision reals) |
 | `dump.N.xyz` | Configurations in xyz format |
 | `config.N.json` or `config_final.N.json` | Final configuration |
 | `config_trace` | With replica exchange: the simulation in which each starting configuration is, after every exchange |
@@ -186,6 +226,9 @@ file.
 | `sequential/` | Two bias windows, one after the other |
 | `parallel/` | The same two windows side by side, with replica exchange every 10 moves |
 
+Both inputs list the three collective variables with force constants of zero: they are
+written but do not change the sampling.
+
 `make_config.py` turns a configuration file with flexible water into one with rigid
 water.
 
@@ -193,7 +236,10 @@ water.
 
 | Folder | Contents |
 |---|---|
-| `src/` | Fortran sources |
+| `src/` | Fortran sources: the framework and the abstract types |
+| `src/op/` | The order parameters and their reader |
+| `src/classifier/` | The classifiers and their reader |
+| `src/cv/` | The collective variables and their reader |
 | `build/` | `Makefile`; after a build, the object and module files |
 | `bin/` | `simulate` (generated) |
 | `examples/` | Example runs |
@@ -201,12 +247,19 @@ water.
 
 ## Extending
 
-Each kind of extension is an abstract type with concrete types in their own modules,
-allocated by name in a reader. A new source file also needs its object and a dependency
-line in `build/Makefile`.
+Each kind of extension is an abstract type in `src/`, with concrete types in their own
+modules, allocated by name in a reader. The concrete order parameters, classifiers and
+collective variables are in a folder of their own, together with their reader. A new
+source file also needs its object and a dependency line in `build/Makefile`.
+
+A collective variable provides three procedures: `read_params` reads its entries of
+the input file, `init` prepares what stays fixed during a run (for example the list of
+solvent atoms), and `compute` returns its value from the positions and from the atoms
+of the cluster and of the crystal. `src/cv/min_solvent.f90` is a short example.
 
 | To add | Extend | Register the name in |
 |---|---|---|
 | A move | `base_move` in `src/montecarlo.f90` | `read_moves` in `src/montecarlo_read.f90` |
-| An order parameter | `base_op` in `src/order_parameter.f90` | `read_ops` in `src/order_parameter_read.f90` |
-| A classifier | `base_classifier` in `src/classifier.f90` | `read_classifier` in `src/classifier_read.f90` |
+| An order parameter | `base_op` in `src/order_parameter.f90` | `read_ops` in `src/op/order_parameter_read.f90` |
+| A classifier | `base_classifier` in `src/classifier.f90` | `read_classifier` in `src/classifier/classifier_read.f90` |
+| A collective variable | `base_cv` in `src/collective_variable.f90` | `read_cvs` in `src/cv/collective_variable_read.f90` |
