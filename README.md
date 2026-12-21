@@ -311,6 +311,18 @@ written but do not change the sampling.
 `make_config.py` turns a configuration file with flexible water into one with rigid
 water.
 
+`examples/mW_methane` holds 100 united-atom methanes in 1,900 mW waters (2,000 atoms),
+taken from the example of the same name of the MD-MTK library. It is a sequential run
+of two bias windows on the MCG-1 size: the cluster is the largest set of methanes
+within 9 A of each other, the order parameter is `mcg`, and the crystal is connected
+through the mutually coordinated pairs. The pair cutoff in `md.1.json` is 9 A, as `mcg`
+needs; an intercept of -2.5 in `"crystal"` gives the MCG-3 size instead.
+
+```bash
+cd examples/mW_methane
+mpirun -np 4 ../../bin/simulate input.json
+```
+
 ## Layout
 
 | Folder | Contents |

@@ -1,0 +1,14 @@
+{
+"sim_type"          : "sequential",
+"md input prefix"   : "md",
+"temperature"       : 250.0,
+"number of moves"   : 5000,
+"moves"             : [{"name": "verlet", "weight": 10, "trajectory length": 20}],
+"display frequency" : 100,
+"dump frequency"    : 100,
+"cluster"           : [{"center_type": ["M"], "rcut": 9.0, "min_neighbors": 0}],
+"OP"                : [{"type": "mcg", "center_type": ["M"], "water_type": ["mW"]}],
+"crystal"           : {"classifier": "svm", "weights": [1.0], "intercept": -0.5, "connectivity": "op"},
+"umbrella sampling" : [[0.0, 0, 0.05, 5],
+                       [0.0, 0, 0.05, 10]]
+}

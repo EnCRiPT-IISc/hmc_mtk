@@ -164,8 +164,8 @@ There is no test suite. What has been used:
   at different volumes (see "Performance" for the values found).
 - A change to an input entry: test sequential mode with two simulations, not one, and
   the messages for a wrong or missing entry.
-- A change to `mcg`: the library example `examples/mW_methane` (with
-  `"Cutoff distance"` raised to 9.0) for a recomputation from the dump, and a perfect
+- A change to `mcg`: a copy of `examples/mW_methane` for a recomputation from the
+  dump, and a perfect
   sI hydrate lattice (Pm-3n, a = 12.03 A, waters at 6c, 16i x = 0.1841, 24k y = 0.3100
   z = 0.1154, guests at 2a and 6d), 4x4x4 cells. With `"angle": 46.0` (at 45 two
   waters of each hexagonal face are exactly on the cone) the 128 small-cage guests
@@ -179,7 +179,8 @@ There is no test suite. What has been used:
 
 Do not run the examples inside `examples/`: a run overwrites output files there, and a
 sequential run writes `config.N.json`, which are the starting files of the parallel
-example.
+example. `examples/mW_methane` is a sequential example for the `mcg` order parameter
+(mW water and methane, no charges, `"kspace": false`).
 
 ## Performance (Apple M-series, 4 ranks, nacl example, 6,040 atoms)
 
