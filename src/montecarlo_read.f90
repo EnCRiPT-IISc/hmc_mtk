@@ -45,7 +45,7 @@ contains
     !** and the definition of the crystal in it ("crystal")
     call read_cluster_params(jCore,p0,self%mtk)
     call read_ops(jCore,p0,"OP",self%mtk,self%cluster_op)
-    call read_crystal_params(jCore,p0,self%mtk,size(self%cluster_op))
+    call read_crystal_params(jCore,p0,self%mtk,self%cluster_op)
 
     !** the collective variables ("CV"; there may be none). They are read before the
     !** bias, whose number of parameters depends on their number.

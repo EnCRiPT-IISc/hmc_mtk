@@ -90,7 +90,7 @@ among them.
 | `dump frequency` | A frame is written to the dump every this many moves; 0 for none |
 | `cluster` | Definition of a cluster |
 | `OP` | Order parameters computed for the atoms of the largest cluster |
-| `crystal` | Classifier that marks atoms as crystal-like, and the crystal cutoff |
+| `crystal` | Classifier that marks atoms as crystal-like, and how crystal-like atoms are connected (a cutoff, or the pairs of an order parameter) |
 | `CV` | Collective variables (optional) |
 | `umbrella sampling` | One member per simulation: `[kn, n0, km, m0]`, then optionally a force constant and a target for each collective variable |
 
@@ -158,15 +158,60 @@ neighbours, and a cutoff.
 | `ql_avg`, `wl_avg` | q_l and w_l of q_lm averaged over the atom and its neighbours (Lechner and Dellago) |
 | `lql` | Average over the neighbours of the real part of q̂_l(i)·q̂_l(j)* |
 | `c_no` | Coordination number |
+| `mcg` | Number of mutually coordinated partners of a guest, for gas hydrates |
 
 Write the value of l in place of `l`, from 2 to 16: `q6`, `lq4`, `w6`, `q6_avg`. The
 definitions are in the header of `src/op/steinhardt.f90`.
 
+#### Mutually coordinated guests
+
+`mcg` is the order parameter of Barnes et al., J. Chem. Phys. 140, 164506 (2014), for
+the nucleation of gas hydrates. Its entry names the guests and the water oxygens:
+
+```json
+"cluster" : [{"center_type": ["M"], "rcut": 9.0, "min_neighbors": 0}],
+"OP"      : [{"type": "mcg", "center_type": ["M"], "water_type": ["mW"]}],
+"crystal" : {"classifier": "svm", "weights": [1.0], "intercept": -2.5, "connectivity": "op"},
+```
+
+Two guests are a mutually coordinated pair if they are within `rcut` of each other and
+share at least `min_shared_waters` waters. A water is shared if it is within
+`water_rcut` of both guests and, seen from each guest, within `angle` degrees of the
+line to the other guest.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `center_type` | compulsory | Atom types of the guests (one site per guest) |
+| `water_type` | compulsory | Atom types of the waters (the oxygens) |
+| `rcut` | 9.0 | Largest distance of the two guests of a pair (A) |
+| `water_rcut` | 6.0 | Largest distance of a shared water from each guest (A) |
+| `angle` | 45.0 | Opening angle of the cone at each guest (degrees) |
+| `min_shared_waters` | 5 | Smallest number of shared waters of a pair |
+
+The value of a guest of the cluster is the number of its partners, whether these are
+in the cluster or not. With the classifier `"svm"`, one weight of 1 and an intercept
+of -0.5 mark the guests with at least one partner (MCG-1), and an intercept of -2.5
+those with at least three (MCG-3). With `"connectivity": "op"` the crystal size is
+then the MCG-1 or MCG-3 size: see "Crystal".
+
+- The pair cutoff of the MD engine must be at least `rcut`, and the box longer than
+  `rcut` + 2 `water_rcut`.
+- In a perfect structure I hydrate a guest of a small cage has 12 partners and one of
+  a large cage 14. Two of the six waters of a hexagonal face are at exactly 45 degrees
+  there, so the count of the ideal lattice depends on rounding; it does not in a
+  thermal configuration.
+
 ### Crystal
 
 The classifier decides, from the order parameters of an atom, whether it is
-crystal-like. Crystal-like atoms of the cluster within `rcut` of each other are
-connected, and the largest connected set is the crystal.
+crystal-like. Crystal-like atoms of the cluster that are connected belong to the same
+crystal, and the largest connected set is the crystal. The optional key
+`"connectivity"` says which atoms are connected:
+
+| `"connectivity"` | Connected atoms |
+|---|---|
+| `"distance"` (default) | Crystal-like atoms within `rcut` of each other; `rcut` is compulsory |
+| `"op"` | The pairs found by an order parameter, at present the mutually coordinated pairs of `mcg`, of which both atoms are in the cluster; `rcut` is not read. `"OP"` must hold exactly one such order parameter |
 
 The only classifier at present is `"svm"`, a linear support vector machine. An atom
 with order parameters x is crystal-like if
@@ -290,6 +335,10 @@ A collective variable provides three procedures: `read_params` reads its entries
 the input file, `init` prepares what stays fixed during a run (for example the list of
 solvent atoms), and `compute` returns its value from the positions and from the atoms
 of the cluster and of the crystal. `src/cv/min_solvent.f90` is a short example.
+
+An order parameter provides `read_params`, `compute` and `get_values`. One that also
+finds pairs of connected atoms, as `mcg` does, sets `provides_pairs` and overrides
+`get_pairs`; the crystal can then be connected through these pairs.
 
 | To add | Extend | Register the name in |
 |---|---|---|

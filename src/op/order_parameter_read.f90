@@ -4,6 +4,7 @@
 submodule (order_parameter) order_parameter_read
   use steinhardt, only: parse_steinhardt_name, ql, lql, wl, ql_avg, wl_avg
   use coordination_number, only: c_no
+  use mcg, only: mcg_op
   implicit none
 
 contains
@@ -54,6 +55,8 @@ contains
         select case(type)
         case ('c_no')
           allocate(c_no :: ops(i)%op)
+        case ('mcg')
+          allocate(mcg_op :: ops(i)%op)
         case default
           call stop_with('unknown order parameter type "'//type//'" in "'//key//'"')
         end select

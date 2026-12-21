@@ -124,9 +124,12 @@ ${op1}: order_parameter.o spherical_harmonics.o
 op2=coordination_number.o
 ${op2}: order_parameter.o
 
+op3=mcg.o
+${op3}: order_parameter.o
+
 # submodule of order_parameter that allocates the order parameters by type: it uses
 # their modules
-order_parameter_read.o: order_parameter.o ${op1} ${op2}
+order_parameter_read.o: order_parameter.o ${op1} ${op2} ${op3}
 
 # classifier of crystal-like atoms: the abstract type is in src, the concrete ones and
 # the reader in src/classifier
@@ -165,7 +168,7 @@ input.o:
 OBJECTS=spherical_harmonics.o utils.o montecarlo.o montecarlo_read.o \
  montecarlo_properties.o montecarlo_output.o main.o input.o \
  ${move1} ${move2} ${move3} \
- order_parameter.o order_parameter_read.o ${op1} ${op2} classifier.o classifier_read.o ${clf1} cluster.o crystal.o \
+ order_parameter.o order_parameter_read.o ${op1} ${op2} ${op3} classifier.o classifier_read.o ${clf1} cluster.o crystal.o \
  collective_variable.o collective_variable_read.o ${cv1} ${cv2} ${cv3}
 
 # every file uses md_mtk directly or through another module: recompile all of them when

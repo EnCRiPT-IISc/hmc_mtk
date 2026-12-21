@@ -12,8 +12,12 @@ module order_parameter
   type, abstract :: base_op
     !** value of "type" in the input file, e.g. "lq4"
     character(len=strlen) :: type=''
+    !** true for an order parameter that also finds pairs of connected atoms and gives
+    !** them through get_pairs (it sets this in its read_params and overrides get_pairs)
+    logical :: provides_pairs=.false.
   contains
     procedure :: init
+    procedure :: get_pairs
     procedure(read_params_interface), deferred :: read_params
     procedure(compute_interface), deferred :: compute
     procedure(get_values_interface), deferred :: get_values
@@ -86,6 +90,19 @@ contains
     self%type=read_op_type(jCore,p0)
     call self%read_params(mtk,jCore,p0)
   end subroutine init
+
+  !** Pairs of connected atoms found by the last call of compute, in the form of the
+  !** neighbor list of the md engine: list(first(i):first(i+1)-1) are the atoms connected
+  !** to atom i (atom ID); the list is full (j for i and i for j) and first has one
+  !** element more than there are atoms. Only an order parameter with provides_pairs
+  !** true has pairs: it overrides this procedure.
+  subroutine get_pairs(self,first,list)
+    class(base_op), intent(in) :: self
+    integer, dimension(:), allocatable, intent(out) :: first, list
+
+    write(*,'(3a)')'order parameter "',trim(self%type),'" does not provide pairs'
+    error stop
+  end subroutine get_pairs
 
   !** Value of "type" in the definition p0 of an order parameter
   function read_op_type(jCore,p0) result(type)

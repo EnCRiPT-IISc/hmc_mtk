@@ -39,7 +39,7 @@ run it with `DYLD_LIBRARY_PATH=$HOME/.local/lib`.
 | `montecarlo_output.f90` | Submodule: `print_log`, `save_properties`, `dump` |
 | `verlet.f90`, `replica_exchange.f90`, `npt.f90` | The moves |
 | `order_parameter.f90` | `base_op`, `read_ops`, `read_types` |
-| `op/steinhardt.f90`, `op/coordination_number.f90`, `op/order_parameter_read.f90` | Concrete order parameters and their reader |
+| `op/steinhardt.f90`, `op/coordination_number.f90`, `op/mcg.f90`, `op/order_parameter_read.f90` | Concrete order parameters and their reader |
 | `classifier.f90` | `base_classifier`, `read_classifier` |
 | `classifier/svm.f90`, `classifier/classifier_read.f90` | The linear SVM and the reader |
 | `collective_variable.f90` | `base_cv`, `read_cvs`, centroid and distance helpers |
@@ -130,6 +130,13 @@ them as a guide to the present code.
   reading. The comment line of each dump frame is `box length <value>`. A collective
   variable is written with four decimals, or fewer when the value is too large for its
   column.
+- **Pairs of an order parameter.** With `"connectivity": "op"` `compute_crystal` makes
+  no call of the MD engine: it takes the connections from `get_pairs` of the order
+  parameter with `provides_pairs` true (`mcg`), which must have been computed for the
+  same configuration. `get_pairs` returns the form of `mtk%neighbors` (`first` with
+  natoms+1 elements, a full list), on all ranks, empty off rank 0. `mcg` counts the
+  partners of a guest of the cluster among all guests but stores only the pairs inside
+  the cluster.
 - **Stale values.** The order parameters hold the values of the configuration for which
   `compute_properties` was last called, which is the trial one even after a rejection.
   `sim%current` is what describes the current configuration.
@@ -157,6 +164,15 @@ There is no test suite. What has been used:
   at different volumes (see "Performance" for the values found).
 - A change to an input entry: test sequential mode with two simulations, not one, and
   the messages for a wrong or missing entry.
+- A change to `mcg`: the library example `examples/mW_methane` (with
+  `"Cutoff distance"` raised to 9.0) for a recomputation from the dump, and a perfect
+  sI hydrate lattice (Pm-3n, a = 12.03 A, waters at 6c, 16i x = 0.1841, 24k y = 0.3100
+  z = 0.1154, guests at 2a and 6d), 4x4x4 cells. With `"angle": 46.0` (at 45 two
+  waters of each hexagonal face are exactly on the cone) the 128 small-cage guests
+  have 12 partners and the 384 large-cage guests 14: crystal size 512 for an intercept
+  of -11.5, 384 for -12.5 and -13.5, 0 for -14.5. With a cluster `rcut` of 6.2 the
+  cluster is a row of 8 large-cage guests, whose 14 partners are mostly outside it:
+  crystal size 8 for -13.5.
 - Reference values for a perfect rock-salt lattice of 512 ions (neighbours of both
   species, first shell): q4 0.763763, q6 0.353553, w4 0.159317, w6 0.013161,
   lq4 = lq6 = 1, coordination number 6.
