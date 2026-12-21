@@ -41,6 +41,7 @@ contains
     real(pr) :: delta
     real(dp) :: xrnd
     real(pr) :: partner_bias, my_new_bias, partner_new_bias
+    real(pr) :: my_box, partner_box, box_min, box_max
     type(MPI_Datatype) :: MPI_PR
     logical :: accpt, bias_valid, partner_bias_valid, has_partner, i_am_lower
     integer :: ierror, natoms, natoms3
@@ -131,6 +132,12 @@ contains
                         partner_config_id, 1, MPI_INTEGER, partner_world_rank, 107, &
                         MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
 
+      !** Exchange box lengths: with a volume move the simulations have different boxes
+      my_box=mtk%box_length()
+      call MPI_Sendrecv(my_box,      1, MPI_PR, partner_world_rank, 110, &
+                        partner_box, 1, MPI_PR, partner_world_rank, 110, &
+                        MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
+
       !** Exchange coordinates
       allocate(partner_xdata(natoms3))
       call MPI_Sendrecv(my_xdata, natoms3, MPI_PR, partner_world_rank, 102, &
@@ -154,7 +161,10 @@ contains
                           partner_props%cv, n_cv, MPI_PR, partner_world_rank, 109, &
                           MPI_COMM_WORLD, MPI_STATUS_IGNORE, ierror)
       my_new_bias=sim%compute_bias(partner_props)
-      bias_valid=.true.
+      !** the exchange is possible only if the md engine of this simulation accepts the
+      !** box of the partner's configuration (see the npt move); otherwise it is rejected
+      call mtk%box_limits(box_min,box_max)
+      bias_valid=(partner_box >= box_min .and. partner_box <= box_max)
 
       !** Exchange newly-computed biases V_i(x_j) <-> V_j(x_i) and validity flags
       call MPI_Sendrecv(my_new_bias,      1, MPI_PR, partner_world_rank, 104, &
@@ -186,6 +196,7 @@ contains
       else
         call MPI_Recv(accpt, 1, MPI_LOGICAL, partner_world_rank, 106, MPI_COMM_WORLD, &
                       MPI_STATUS_IGNORE, ierror)
+        if (accpt) self%n_accpt = self%n_accpt + 1
       end if
 
       !** Update config_id: on acceptance the configuration from partner's window arrives here
@@ -222,8 +233,11 @@ contains
         ry = partner_xdata(2::3)
         rz = partner_xdata(3::3)
       end if
-      !** set_positions assigns the atoms to the ranks and recomputes forces and energy
-      call mtk%set_positions(rx, ry, rz)
+      !** the box of the partner's configuration, known on rank 0, for all ranks
+      call MPI_Bcast(partner_box, 1, MPI_PR, 0, communicator, ierror)
+      !** set_box takes the box and the positions, assigns the atoms to the ranks and
+      !** recomputes forces and energy (with an unchanged box it only sets the positions)
+      call mtk%set_box(partner_box, rx, ry, rz)
       !** the new configuration becomes the one a rejected verlet move returns to
       call mtk%save_state
       !** properties of the configuration received (on all ranks of the simulation)

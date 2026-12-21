@@ -10,6 +10,7 @@ contains
     class(hmc), intent(inout), target :: self
 
     real(pr), dimension(:), allocatable :: rx, ry, rz
+    real(pr) :: box
     integer :: i
 
     associate(mtk => self%mtk, ops => self%cluster_op, cvs => self%cv, p => self%trial)
@@ -27,9 +28,11 @@ contains
       if(size(cvs) > 0)then
         allocate(rx(self%natoms),ry(self%natoms),rz(self%natoms))
         call mtk%positions(rx,ry,rz)
+        !** the box length of this configuration: a volume move changes it
+        box=mtk%box_length()
         if(self%rank == 0)then
           do i=1,size(cvs)
-            call cvs(i)%cv%compute(self%box,rx,ry,rz,p%cluster_flag,p%crystal_flag,p%cv(i))
+            call cvs(i)%cv%compute(box,rx,ry,rz,p%cluster_flag,p%crystal_flag,p%cv(i))
           end do
         end if
       end if

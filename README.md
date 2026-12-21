@@ -15,12 +15,13 @@ Further collective variables, such as the radius of the cluster, can be listed i
 input file; they are written with the two sizes and can be given a bias of their own.
 
 Several bias windows can be run one after the other, or side by side with replica
-exchange between neighbouring windows.
+exchange between neighbouring windows. The volume is constant by default; with a volume
+move the simulation is at constant pressure.
 
 ## Requirements
 
 - The MD-MTK library, installed with `make install` in its folder (by default under
-  `~/.local`).
+  `~/.local`). It must be a version that has `set_box`, `box_limits` and `molecules`.
 - [json-fortran](https://github.com/jacobwilliams/json-fortran).
 - An MPI Fortran compiler. Supported: macOS with gfortran and Open MPI (`mpifort`),
   Linux with Intel oneAPI (`mpiifx`).
@@ -103,9 +104,41 @@ Atom types are given by their names in the force-field file. Lengths are in Å. 
 |---|---|---|
 | `verlet` | `weight`, `trajectory length` | An MD trajectory of that many timesteps |
 | `replica exchange` | `frequency` | Every `frequency` moves, exchanges configurations with a neighbouring simulation (parallel mode) |
+| `npt` | `weight`, `pressure`, `max volume change` | Changes the volume of the box, for a simulation at constant pressure |
 
 A move with a `weight` is chosen at random with probability proportional to its weight.
 A move with a `frequency` is made by all simulations together at fixed intervals.
+
+**Volume move.** Without an `npt` move the volume is constant. With one, the pressure is
+`pressure` (in atm), and each move changes the volume by an amount drawn uniformly
+between minus and plus `max volume change` (in Å³):
+
+```json
+{"name": "npt", "weight": 1, "pressure": 1.0, "max volume change": 300.0}
+```
+
+- The box stays cubic. Each molecule is moved as a whole: its first atom (lowest atom
+  number) is scaled with the box and the other atoms keep their vectors from it, so bond
+  lengths and angles do not change. The molecules are taken from the `"Bonds"` and the
+  `"Rigid waters"` of the configuration file; an atom without bonds is moved on its own.
+- The move is accepted with the Metropolis test on
+  `(ΔU + P ΔV)/kT − N ln(V'/V) + Δbias`, where N is the number of molecules.
+- Choose `max volume change` so that roughly half of the moves are accepted; the fraction
+  is written at the end of the log. A volume move costs about one force evaluation.
+- Add the collective variable `"volume"` to see the volume in the log and in `cls_data`.
+- The box length may not move more than 5% from that of the starting configuration,
+  because the MD engine sizes its buffers and its Ewald mesh for that box (see its
+  README). A volume move that would leave this range is not made: the run ends there in
+  good order, the log says why, and the final configuration is written as usual.
+  Restart from it; its box becomes the new reference. In a sequential run the later
+  simulations are not run. In a parallel run without replica exchange the other
+  simulations go on to their end. With replica exchange all simulations end together,
+  at the next move at which an exchange is due; until then the simulation that reached
+  the limit keeps its configuration and makes no moves.
+- A replica exchange is rejected if the box of one configuration is outside the range
+  of the other simulation.
+- The MD engine has no long-range correction for the Lennard-Jones energy, so the
+  density is that of the potential truncated at the cutoff.
 
 ### Cluster
 
@@ -154,6 +187,7 @@ Each entry of `"CV"` has a `name`. The entry is optional.
 | `cluster radius` | | Largest distance of an atom of the cluster from the centroid of the cluster |
 | `crystal radius` | | Largest distance of an atom of the crystal from the centroid of the crystal; 0 if there is no crystal |
 | `min solvent` | `solvent_type` | Smallest distance of an atom of the types `solvent_type` from the centroid of the cluster |
+| `volume` | | Volume of the box in Å³ |
 
 The centroids are unweighted. The collective variables are computed after every move,
 written to the log and to `cls_data`, and can be biased (see "Bias"). Which ones are
@@ -208,9 +242,9 @@ One set of files per simulation `N`, written in the folder of the run:
 
 | File | Contents |
 |---|---|
-| `SimulationLog.N` | Move number, cluster size, crystal size, the collective variables, bias, and the fraction of accepted moves of the first move type |
+| `SimulationLog.N` | Move number, cluster size, crystal size, the collective variables, bias, and the fraction of accepted moves of the first move type. The last lines, which start with `#`, give the number of moves of each type and the fraction accepted |
 | `cls_data.N` | Unformatted, one record per move made, replica exchanges included: cluster size, crystal size, number of collective variables (integers), then their values and the bias (single-precision reals) |
-| `dump.N.xyz` | Configurations in xyz format |
+| `dump.N.xyz` | Configurations in xyz format; the comment line of each frame holds the box length |
 | `config.N.json` or `config_final.N.json` | Final configuration |
 | `config_trace` | With replica exchange: the simulation in which each starting configuration is, after every exchange |
 
@@ -259,7 +293,7 @@ of the cluster and of the crystal. `src/cv/min_solvent.f90` is a short example.
 
 | To add | Extend | Register the name in |
 |---|---|---|
-| A move | `base_move` in `src/montecarlo.f90` | `read_moves` in `src/montecarlo_read.f90` |
+| A move | `base_move` in `src/montecarlo.f90` (`src/npt.f90` is a short example) | `read_moves` in `src/montecarlo_read.f90` |
 | An order parameter | `base_op` in `src/order_parameter.f90` | `read_ops` in `src/op/order_parameter_read.f90` |
 | A classifier | `base_classifier` in `src/classifier.f90` | `read_classifier` in `src/classifier/classifier_read.f90` |
 | A collective variable | `base_cv` in `src/collective_variable.f90` | `read_cvs` in `src/cv/collective_variable_read.f90` |

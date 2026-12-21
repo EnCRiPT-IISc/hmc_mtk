@@ -1,5 +1,5 @@
 module montecarlo
-  use mpi_f08 , only: MPI_comm, MPI_Bcast, MPI_DOUBLE_PRECISION
+  use mpi_f08 , only: MPI_comm, MPI_Bcast, MPI_DOUBLE_PRECISION, MPI_Allreduce, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD
   use md_mtk, only: md_system, pr, dp, sp
   use json_module, only: json_core, json_value
   use order_parameter, only: op_container
@@ -24,8 +24,13 @@ module montecarlo
   !** (base_move and hmc are defined in the same module because each refers to the
   !** other: a simulation holds its moves, and a move acts on the simulation.)
   type, abstract :: base_move
+    !** value of "name" in the input file, e.g. "verlet" (set by read_moves)
+    character(len=32) :: name=''
     integer :: n_moves=0,n_accpt=0
     integer :: frequency=0   ! 0 = stochastic; >0 = called every frequency steps (all replicas)
+    !** true for a move that can ask for the run to be ended (sim%stop_run): execute of
+    !** hmc then makes the simulations of a parallel run agree on it where they meet
+    logical :: may_stop_run=.false.
   contains
     procedure(read_params_interface), deferred :: read_params
     procedure(execute_interface), deferred :: execute
@@ -49,8 +54,10 @@ module montecarlo
     integer :: natoms, natom_types
     integer, dimension(:), allocatable :: AtomType
 
-    !** box length and bias of the current configuration (bias on rank 0)
-    real(pr) :: box, bias
+    !** bias of the current configuration (on rank 0). The box length is not kept here:
+    !** a volume move changes it, so it is asked from the md engine (mtk%box_length)
+    !** where it is needed.
+    real(pr) :: bias
 
     !** parameters of the bias of this simulation (see compute_bias)
     real(pr) :: kn, km
@@ -71,6 +78,12 @@ module montecarlo
     type(cv_container), dimension(:), allocatable :: cv
     !** properties of the current configuration, and of the trial configuration of a move
     type(properties) :: current, trial
+
+    !** A move sets stop_run, on all ranks, when the simulation cannot go on (stop_reason
+    !** says why): execute then ends the simulation (see there for when the others of a
+    !** parallel run end too), and finalize writes the configuration as usual.
+    logical :: stop_run=.false.
+    character(len=:), allocatable :: stop_reason
 
     !** set by init for execute and finalize: communicator and rank of the simulation,
     !** its number, and the units of its files (open on rank 0 only)
@@ -135,7 +148,7 @@ module montecarlo
     end subroutine read_moves
 
     !** Reads the variables of the md engine self%mtk (number of atoms and of atom types,
-    !** atom types, box length). Call on all ranks.
+    !** atom types). Call on all ranks.
     !** The body is in the submodule montecarlo_read (montecarlo_read.f90).
     module subroutine read_from_mtk(self)
       class(hmc), intent(inout), target :: self
@@ -210,6 +223,7 @@ contains
     self%communicator=communicator
     self%rank=rank
     self%SimNo=SimNo
+    self%stop_run=.false.
 
     !** read the input file
     call self%read_input(input_file,SimNo)
@@ -265,26 +279,80 @@ contains
   subroutine execute(self)
     class(hmc), intent(inout), target :: self
 
-    integer :: move_no, m, ierror
+    integer :: move_no, m, ierror, stop_move
     real(dp) :: xrnd
-    real(pr) :: acceptance
+    logical :: check_stop, has_periodic, periodic_due, any_stop, reported
 
     associate(mtk=>self%mtk, MC_Move=>self%MC_Move, n_move_types=>self%n_move_types, rank=>self%rank, &
               communicator=>self%communicator)
+      !** is there a move that can ask for the run to be ended (see below), and are there
+      !** periodic moves, which the simulations of a parallel run make together?
+      check_stop=.false.
+      has_periodic=.false.
+      do m=1,n_move_types
+        if(MC_Move(m)%move%may_stop_run)check_stop=.true.
+        if(MC_Move(m)%move%frequency > 0)has_periodic=.true.
+      end do
+      reported=.false.
+      stop_move=0
+
       do move_no=1,self%number_of_moves
-        !** Stochastic move selection (skip periodic moves)
-        !** the random numbers of the md engine differ between the ranks: draw on rank 0
-        if(rank == 0)xrnd=real(mtk%random_number(),dp)
-        call MPI_Bcast(xrnd, 1, MPI_DOUBLE_PRECISION, 0, communicator, ierror)
+        !** Stochastic move selection (skip periodic moves). A simulation that has been
+        !** asked to end makes no more moves.
+        if(.not. self%stop_run)then
+          !** the random numbers of the md engine differ between the ranks: draw on rank 0
+          if(rank == 0)xrnd=real(mtk%random_number(),dp)
+          call MPI_Bcast(xrnd, 1, MPI_DOUBLE_PRECISION, 0, communicator, ierror)
+          do m=1,n_move_types
+            if(MC_Move(m)%move%frequency > 0) cycle
+            if(xrnd < MC_Move(m)%weight)exit
+          end do
+          m = min(m, n_move_types)
+          do while(MC_Move(m)%move%frequency > 0 .and. m > 1)
+            m = m - 1
+          end do
+          call MC_Move(m)%move%execute(self)
+          !** the move asked for the run to be ended (and was not made)
+          if(self%stop_run)stop_move=move_no
+        end if
+
+        !** Ending a run early. A move sets self%stop_run when the simulation cannot go
+        !** on (the npt move at the limit of the box length).
+        !** Without periodic moves the simulations are independent: this one ends here,
+        !** and the others of a parallel run go on.
+        !** With periodic moves (replica exchange) the simulations must end together: one
+        !** that went on would wait for ever for its partner. They agree at the moves at
+        !** which a periodic move is due, before making it; they wait for each other
+        !** there in any case, so this costs nothing. Until then a simulation that was
+        !** asked to end keeps its configuration and makes no moves.
+        periodic_due=.false.
         do m=1,n_move_types
-          if(MC_Move(m)%move%frequency > 0) cycle
-          if(xrnd < MC_Move(m)%weight)exit
+          if(MC_Move(m)%move%frequency > 0)then
+            if(mod(move_no, MC_Move(m)%move%frequency) == 0)periodic_due=.true.
+          end if
         end do
-        m = min(m, n_move_types)
-        do while(MC_Move(m)%move%frequency > 0 .and. m > 1)
-          m = m - 1
-        end do
-        call MC_Move(m)%move%execute(self)
+        if(check_stop .and. periodic_due)then
+          !** all the ranks of the program make this call (all simulations have the same moves)
+          call MPI_Allreduce(self%stop_run, any_stop, 1, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, ierror)
+          if(any_stop)then
+            if(.not. self%stop_run)then
+              !** this simulation has made its move: its output is written as usual
+              call write_output
+              self%stop_run=.true.
+              self%stop_reason='another simulation of the run was ended'
+              stop_move=move_no
+            end if
+            call report_end
+            exit
+          end if
+        end if
+        if(self%stop_run)then
+          if(.not. has_periodic)then
+            call report_end
+            exit
+          end if
+          cycle
+        end if
 
         !** Periodic moves: all replicas call together at fixed intervals
         do m=1,n_move_types
@@ -294,22 +362,42 @@ contains
           end if
         end do
 
-        !** Print log file
-        if(rank==0)then
-          !** the log shows the acceptance of the moves of the first type
-          acceptance=0._pr
-          if(MC_Move(1)%move%n_moves > 0) &
-            acceptance=real(MC_Move(1)%move%n_accpt,pr)/real(MC_Move(1)%move%n_moves,pr)
-          call self%print_log(move_no,acceptance)
-        end if
-        !** Print dump file (on all ranks: the positions are gathered from all of them)
-        call self%dump(move_no)
+        call write_output
       end do
+
+      !** asked to end after the last periodic move of the run
+      if(self%stop_run .and. .not. reported)call report_end
     end associate
+
+  contains
+    !** Log and dump of the present move (the dump on all ranks: the positions are
+    !** gathered from all of them)
+    subroutine write_output
+      real(pr) :: acceptance
+
+      if(self%rank == 0)then
+        !** the log shows the acceptance of the moves of the first type
+        acceptance=0._pr
+        if(self%MC_Move(1)%move%n_moves > 0) &
+          acceptance=real(self%MC_Move(1)%move%n_accpt,pr)/real(self%MC_Move(1)%move%n_moves,pr)
+        call self%print_log(move_no,acceptance)
+      end if
+      call self%dump(move_no)
+    end subroutine write_output
+
+    !** Says in the log and on the terminal why the simulation ended early
+    subroutine report_end
+      reported=.true.
+      if(self%rank /= 0)return
+      write(self%log_unit,'(a,i0,2a)')'# ended at move ',stop_move,': ',self%stop_reason
+      write(*,'(a,i0,a,i0,2a)')' Simulation ',self%SimNo,' ended at move ',stop_move,': ',self%stop_reason
+    end subroutine report_end
   end subroutine execute
 
   !====================================================================================================
-  !** Writes the final configuration to config_file and closes the files of the simulation
+  !** Writes the final configuration to config_file, ends the log with the number of
+  !** moves of each type and the fraction that was accepted, and closes the files of the
+  !** simulation
   subroutine finalize(self,config_file)
     class(hmc), intent(inout), target :: self
     character(len=*), intent(in) :: config_file
@@ -320,6 +408,12 @@ contains
 
     !** close files
     if(self%rank == 0)then
+      do m=1,self%n_move_types
+        associate(move=>self%MC_Move(m)%move)
+          write(self%log_unit,'(3a,i0,a,f6.4)')'# ',trim(move%name),': ',move%n_moves,' moves, fraction accepted ', &
+            real(move%n_accpt,pr)/real(max(move%n_moves,1),pr)
+        end associate
+      end do
       close(self%cls_unit)
       close(self%log_unit)
       close(self%dump_unit)

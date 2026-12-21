@@ -11,14 +11,16 @@ contains
 
     character(len=:), allocatable :: head_format, line_format
     character(len=strlen), dimension(:), allocatable :: title
-    character(len=12) :: width
-    integer :: i, j
+    character(len=12) :: width, decimals
+    integer :: i, j, w, d
 
     if(mod(move_no,self%display_frequency) /= 0)return
 
     !** One column per collective variable, between those of the crystal and of the
     !** bias. It is headed by the name with its blanks replaced by underscores, and is as
     !** wide as the name if that is longer than the 10 characters of the other columns.
+    !** A value is written with four decimals, or with fewer if it is too large for the
+    !** column (a volume, for example).
     allocate(title(size(self%cv)))
     head_format='(a10,2(4x,a10)'
     line_format='(3(i10,4x)'
@@ -27,9 +29,18 @@ contains
       do j=1,len_trim(title(i))
         if(title(i)(j:j) == ' ')title(i)(j:j)='_'
       end do
-      write(width,'(i0)')max(10,len_trim(title(i)))
+      w=max(10,len_trim(title(i)))
+      d=4
+      associate(value=>self%current%cv(i))
+        !** w-d-1 digits before the point, one less for a negative value
+        do while(d > 0 .and. abs(value) >= 10._pr**(w-d-1-merge(1,0,value < 0._pr)))
+          d=d-1
+        end do
+      end associate
+      write(width,'(i0)')w
+      write(decimals,'(i0)')d
       head_format=head_format//',4x,a'//trim(width)
-      line_format=line_format//',f'//trim(width)//'.4,4x'
+      line_format=line_format//',f'//trim(width)//'.'//trim(decimals)//',4x'
     end do
     head_format=head_format//',2(4x,a10))'
     line_format=line_format//',f10.4,4x,f10.4)'
@@ -64,7 +75,8 @@ contains
     if(self%rank /= 0)return
 
     write(self%dump_unit,*)self%natoms
-    write(self%dump_unit,*)
+    !** the comment line of the xyz format holds the box length
+    write(self%dump_unit,'(a,f12.5)')'box length ',self%mtk%box_length()
     do atm=1,self%natoms
       write(self%dump_unit,100)self%mtk%type_name(self%AtomType(atm)),rx(atm),ry(atm),rz(atm)
     end do

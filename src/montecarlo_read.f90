@@ -6,6 +6,7 @@ submodule (montecarlo) montecarlo_read
   use json_module, only: json_file
   use verlet, only: verlet_move
   use replica_exchange, only: replica_exchange_move
+  use npt, only: npt_move
   use cluster, only: read_cluster_params
   use crystal, only: read_crystal_params
   use order_parameter, only: read_ops
@@ -163,10 +164,14 @@ contains
           allocate(verlet_move :: MC_Move(m)%move)
         case ('replica exchange')
           allocate(replica_exchange_move :: MC_Move(m)%move)
+        case ('npt')
+          allocate(npt_move :: MC_Move(m)%move)
         case default
           call stop_with('unknown move "'//trim(name)//'"')
         end select
       end if
+
+      MC_Move(m)%move%name=trim(name)
 
       call MC_Move(m)%move%read_params(jCore,p2)
 
@@ -210,9 +215,6 @@ contains
     if(allocated(self%AtomType))deallocate(self%AtomType)
     allocate(self%AtomType(n))
     self%AtomType(ids)=types
-
-    !** box size
-    self%box=self%mtk%box_length()
 
   end subroutine read_from_mtk
 

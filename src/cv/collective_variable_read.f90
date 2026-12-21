@@ -6,6 +6,7 @@
 submodule (collective_variable) collective_variable_read
   use radius, only: radius_cv
   use min_solvent, only: min_solvent_cv
+  use volume, only: volume_cv
   implicit none
 
 contains
@@ -51,6 +52,8 @@ contains
         allocate(radius_cv :: cvs(i)%cv)
       case ('min solvent')
         allocate(min_solvent_cv :: cvs(i)%cv)
+      case ('volume')
+        allocate(volume_cv :: cvs(i)%cv)
       case default
         call stop_with('unknown collective variable "'//name//'" in "'//key//'"')
       end select

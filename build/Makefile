@@ -104,9 +104,12 @@ ${move1}: montecarlo.o
 move2=replica_exchange.o
 ${move2}: montecarlo.o
 
+move3=npt.o
+${move3}: montecarlo.o
+
 # submodule of montecarlo that reads the input: it uses the modules of the moves, of the
 # cluster, of the crystal and of the order parameters
-montecarlo_read.o: montecarlo.o ${move1} ${move2} cluster.o crystal.o order_parameter.o collective_variable.o
+montecarlo_read.o: montecarlo.o ${move1} ${move2} ${move3} cluster.o crystal.o order_parameter.o collective_variable.o
 
 # submodules of montecarlo: properties and bias of a configuration; log, cls_data and dump
 montecarlo_properties.o: montecarlo.o cluster.o crystal.o
@@ -146,9 +149,12 @@ ${cv1}: collective_variable.o
 cv2=min_solvent.o
 ${cv2}: collective_variable.o order_parameter.o
 
+cv3=volume.o
+${cv3}: collective_variable.o
+
 # submodule of collective_variable that allocates the collective variables by name: it
 # uses their modules
-collective_variable_read.o: collective_variable.o ${cv1} ${cv2}
+collective_variable_read.o: collective_variable.o ${cv1} ${cv2} ${cv3}
 
 # largest cluster, and the largest crystal in it
 cluster.o: order_parameter.o utils.o
@@ -158,9 +164,9 @@ input.o:
 
 OBJECTS=spherical_harmonics.o utils.o montecarlo.o montecarlo_read.o \
  montecarlo_properties.o montecarlo_output.o main.o input.o \
- ${move1} ${move2} \
+ ${move1} ${move2} ${move3} \
  order_parameter.o order_parameter_read.o ${op1} ${op2} classifier.o classifier_read.o ${clf1} cluster.o crystal.o \
- collective_variable.o collective_variable_read.o ${cv1} ${cv2}
+ collective_variable.o collective_variable_read.o ${cv1} ${cv2} ${cv3}
 
 # every file uses md_mtk directly or through another module: recompile all of them when
 # the library's module file is reinstalled

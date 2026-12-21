@@ -77,6 +77,13 @@ program main
       call sim%init(input_file,MPI_COMM_WORLD,rank,SimNo)
       call sim%execute
       call sim%finalize(FinalConfigName(sim_type,md_input,SimNo))
+      !** a simulation that had to end early: the later ones would start from its
+      !** configuration and meet the same problem
+      if(sim%stop_run)then
+        if(rank == 0 .and. SimNo < NumberOfSimulations) &
+          write(*,'(a,i0,a)')' The simulations after number ',SimNo,' are not run.'
+        exit
+      end if
     end do
   end select
 
